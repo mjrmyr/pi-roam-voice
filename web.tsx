@@ -47,9 +47,23 @@ function Microphone({
 	const [error, setError] = useState("");
 	const [finishing, setFinishing] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
+	useLayoutEffect(() => {
+		if (!destination) return;
+		function toggle(event: KeyboardEvent) {
+			if (event.defaultPrevented || event.isComposing || !latest.current?.shortcut(event) || document.hidden) return;
+			event.preventDefault();
+			if (event.repeat) return;
+			if (stop) stop();
+			else if (hold.kind === "ready") void start();
+			else latest.current.error("Speech recognition is not ready yet.");
+		}
+		window.addEventListener("keydown", toggle, true);
+		return () => window.removeEventListener("keydown", toggle, true);
+	});
 	function checkDestination(preview: string) {
-		if (!button.current?.getClientRects().length || document.hidden) throw new Error("Chat no longer visible");
+		if (document.hidden) throw new Error("Pi is not visible");
 		if (!composer) return;
+		if (!button.current?.getClientRects().length) throw new Error("Chat no longer visible");
 		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
 			throw new Error("Switch to Pi to use voice");
 		const value = composer.getValue();
@@ -66,6 +80,7 @@ function Microphone({
 			destination.cancel.addEventListener("abort", () => controller.abort(), { signal: controller.signal });
 		const { signal } = controller;
 		signal.addEventListener("abort", () => {
+			latest.current?.listening(false);
 			setStop(undefined);
 			setFinishing(false);
 			if (active === controller) active = undefined;
@@ -77,6 +92,7 @@ function Microphone({
 			},
 			{ signal },
 		);
+		latest.current?.listening(true);
 		setError("");
 		setStop(() => () => controller.abort());
 		let pending = Promise.resolve();
@@ -84,7 +100,8 @@ function Microphone({
 		function fail(message: string) {
 			if (signal.aborted) return;
 			controller.abort();
-			setError(message);
+			if (latest.current) latest.current.error(message);
+			else setError(message);
 		}
 		let preview = "";
 		let queued = 0;
