@@ -6,7 +6,6 @@ import { pluginFile } from "@earendil-works/chord/plugins";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { admitOwner, Http } from "@earendil-works/pi-roam/v1/server";
 import { captureModulePath } from "./capture-path.ts";
-import { VoiceCaptureTrace } from "./capture-trace.ts";
 import { Speech } from "./own.ts";
 import { transcribeWithWhisper } from "./whisper.ts";
 
@@ -37,16 +36,6 @@ export default defineFacet((host, self) => {
 			},
 		},
 	});
-	host.serve(
-		VoiceCaptureTrace,
-		() => ({
-			record: async ({ event }) => {
-				console.info(`km.voice iphone capture: ${event}`);
-				return null;
-			},
-		}),
-		{ admit: admitOwner },
-	);
 	const transcribe = process.platform === "linux" ? transcribeWithWhisper : transcribeWithParakeet;
 	host.serve(Speech, () => ({ transcribe: ({ pcm }) => transcribe(pcm) }), {
 		admit: admitOwner,
