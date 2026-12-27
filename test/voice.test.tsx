@@ -10,6 +10,7 @@ import { Speech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
 import { frameSize, SpeechDetector, sampleRate } from "../speech.ts";
 import voice from "../web.tsx";
+import { whisperWav } from "../whisper.ts";
 
 const talking = new Float32Array(frameSize).fill(0.1);
 const quiet = new Float32Array(frameSize);
@@ -66,6 +67,21 @@ it("converts device-rate audio to continuous 16 kHz frames across input buffers"
 			assert.ok(Math.abs(sample - expected) < 0.02);
 		}
 	}
+});
+
+it("wraps 16 kHz mono PCM as a WAV without changing its samples", () => {
+	const pcm = Uint8Array.of(0x01, 0x02, 0x03, 0x04);
+	const wav = whisperWav(pcm);
+	assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+	assert.equal(wav.readUInt32LE(4), wav.length - 8);
+	assert.equal(wav.toString("ascii", 8, 16), "WAVEfmt ");
+	assert.equal(wav.readUInt16LE(20), 1);
+	assert.equal(wav.readUInt16LE(22), 1);
+	assert.equal(wav.readUInt32LE(24), 16000);
+	assert.equal(wav.readUInt16LE(34), 16);
+	assert.equal(wav.readUInt32LE(40), pcm.length);
+	assert.deepEqual(wav.subarray(44), Buffer.from(pcm));
+	assert.throws(() => whisperWav(Uint8Array.of(1)), /Expected 16-bit mono audio/);
 });
 
 const session = ids.session("session");

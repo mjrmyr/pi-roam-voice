@@ -175,8 +175,7 @@ function Microphone({
 						trace("transcribing");
 						const result = await action.overlap((ctx) => speech.transcribe({ pcm }, ctx));
 						if (signal.aborted) return;
-						if (result.kind !== "done")
-							throw new Error("Pi received audio, but Parakeet could not transcribe it");
+						if (result.kind !== "done") throw new Error("Pi received audio, but could not transcribe it");
 						trace("transcription-returned");
 						phrase = result.value;
 					}
