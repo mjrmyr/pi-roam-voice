@@ -58,7 +58,11 @@ function Microphone({
 			else latest.current.error("Speech recognition is not ready yet.");
 		}
 		window.addEventListener("keydown", toggle, true);
-		return () => window.removeEventListener("keydown", toggle, true);
+		window.addEventListener("keyup", toggle, true);
+		return () => {
+			window.removeEventListener("keydown", toggle, true);
+			window.removeEventListener("keyup", toggle, true);
+		};
 	});
 	function checkDestination(preview: string) {
 		if (document.hidden) throw new Error("Pi is not visible");
