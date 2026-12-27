@@ -1,8 +1,11 @@
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pluginFile } from "@earendil-works/chord/plugins";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
-import { admitOwner } from "@earendil-works/pi-roam/v1/server";
+import { admitOwner, Http } from "@earendil-works/pi-roam/v1/server";
+import { captureModulePath } from "./capture-path.ts";
 import { Speech } from "./own.ts";
 
 function transcribe(pcm: Uint8Array): Promise<string> {
@@ -14,6 +17,23 @@ function transcribe(pcm: Uint8Array): Promise<string> {
 		process.stdin?.on("error", reject).end(pcm);
 	});
 }
-export default defineFacet((host) => {
+export default defineFacet((host, self) => {
+	self.contribute(Http, {
+		scripts: [captureModulePath],
+		routes: {
+			[`GET ${captureModulePath}`]: {
+				public: true,
+				handler: async () => {
+					const bytes = await readFile(pluginFile("capture.mjs"));
+					return {
+						kind: "bytes",
+						mime: "text/javascript; charset=utf-8",
+						size: bytes.length,
+						read: async (offset, length) => bytes.subarray(offset, offset + length),
+					};
+				},
+			},
+		},
+	});
 	host.serve(Speech, () => ({ transcribe: ({ pcm }) => transcribe(pcm) }), { admit: admitOwner });
 });
