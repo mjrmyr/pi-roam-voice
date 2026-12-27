@@ -1,6 +1,8 @@
 export const sampleRate = 16000;
 export const frameSize = 512;
-const minimumSpeech = sampleRate * 0.12;
+const minimumSpeech = sampleRate * 0.16;
+const minimumVolume = 0.012;
+const preRoll = sampleRate * 0.2;
 const pause = sampleRate * 2;
 
 export type SpeechUpdate = (pcm: Uint8Array, kind: "preview" | "segment" | "final") => void;
@@ -9,7 +11,7 @@ export class SpeechDetector {
 	private length = 0;
 	private voiced = 0;
 	private quiet = 0;
-	private continuing = false;
+	private speaking = false;
 	private lastPreview = 0;
 	private noise = 0.001;
 	private readonly emit: SpeechUpdate;
@@ -24,18 +26,23 @@ export class SpeechDetector {
 			this.samples[this.length++] = Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
 		}
 		const volume = Math.sqrt(energy / frame.length);
-		if (volume > Math.max(0.005, this.noise * 3)) {
+		if (volume > Math.max(minimumVolume, this.noise * 2)) {
 			this.voiced += frame.length;
 			this.quiet = 0;
 		} else {
 			this.noise = this.noise * 0.94 + volume * 0.06;
 			this.quiet += frame.length;
+			if (!this.speaking) this.voiced = 0;
 		}
-		if (!this.continuing && this.voiced < minimumSpeech && this.quiet >= sampleRate * 0.4) {
-			this.samples.copyWithin(0, this.length - 3200, this.length);
-			this.length = 3200;
-			this.voiced = 0;
-			this.quiet = 0;
+		if (!this.speaking) {
+			if (this.voiced < minimumSpeech) {
+				if (this.length >= preRoll * 2) {
+					this.samples.copyWithin(0, this.length - preRoll, this.length);
+					this.length = preRoll;
+				}
+				return volume;
+			}
+			this.speaking = true;
 		}
 		if (this.quiet >= pause) this.finish();
 		else if (
@@ -54,7 +61,7 @@ export class SpeechDetector {
 		return volume;
 	}
 	finish() {
-		if (this.continuing || this.voiced >= minimumSpeech) this.publish("final");
+		if (this.speaking) this.publish("final");
 	}
 	private publish(kind: Parameters<SpeechUpdate>[1]) {
 		const end = this.length - Math.max(0, this.quiet - 0.3 * sampleRate);
@@ -65,7 +72,7 @@ export class SpeechDetector {
 			return;
 		}
 		this.lastPreview = 0;
-		this.continuing = kind === "segment";
+		this.speaking = kind === "segment";
 		this.length = 0;
 		this.voiced = 0;
 		if (kind === "final") this.quiet = 0;

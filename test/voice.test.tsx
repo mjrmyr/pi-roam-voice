@@ -27,6 +27,30 @@ it("ignores idle silence, keeps long speech together and flushes manual stop onc
 	assert.deepEqual(finals, [false, true]);
 });
 
+it("does not transcribe low background noise or isolated bumps", () => {
+	const updates: string[] = [];
+	const detector = new SpeechDetector((_pcm, kind) => updates.push(kind));
+	const background = new Float32Array(frameSize).fill(0.008);
+	for (let frame = 0; frame < 100; frame++) detector.append(background);
+	for (let frame = 0; frame < 500; frame++) detector.append(frame % 10 < 2 ? talking : background);
+	for (let frame = 0; frame < 63; frame++) detector.append(background);
+	detector.finish();
+	assert.deepEqual(updates, []);
+});
+
+it("recognizes short, soft speech and still waits two seconds before sending", () => {
+	const updates: string[] = [];
+	const detector = new SpeechDetector((_pcm, kind) => updates.push(kind));
+	const softSpeech = new Float32Array(frameSize).fill(0.018);
+	const background = new Float32Array(frameSize).fill(0.008);
+	for (let frame = 0; frame < 100; frame++) detector.append(background);
+	for (let frame = 0; frame < 6; frame++) detector.append(softSpeech);
+	for (let frame = 0; frame < 62; frame++) detector.append(background);
+	assert.deepEqual(updates, ["preview"]);
+	detector.append(background);
+	assert.deepEqual(updates, ["preview", "final"]);
+});
+
 const session = ids.session("session");
 it("keeps listening only in the session created by the first voice message", () =>
 	testVoiceMessages({ workspace: PI_WORKSPACE }));
