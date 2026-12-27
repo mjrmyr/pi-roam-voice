@@ -74,7 +74,10 @@ it("keeps listening only in the session created by the first voice message", () 
 it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 
-async function testVoiceMessages(where: MentionWhere) {
+it("inserts dictation at the caret of an existing draft without sending it", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, true));
+
+async function testVoiceMessages(where: MentionWhere, withDraft = false) {
 	const messages: unknown[] = [];
 	let transcription = 0;
 	const fresh = where.session === undefined;
@@ -153,12 +156,32 @@ async function testVoiceMessages(where: MentionWhere) {
 			configurable: true,
 		});
 		await waitFor(() => assert.ok(!button.hasAttribute("disabled")));
+		const input = page.screen.getByRole("textbox");
+		if (withDraft) {
+			await page.user.type(input, "Before after");
+			const text = input.querySelector("[data-composer-text]")?.firstChild ?? input.firstChild;
+			assert.equal(text?.nodeType, Node.TEXT_NODE);
+			document.getSelection()?.collapse(text, 7);
+			document.dispatchEvent(new Event("selectionchange"));
+		}
 		button.click();
 		await waitFor(() => assert.ok(processor.onaudioprocess));
 		function feed(frame: Float32Array, count: number) {
 			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
 			for (let index = 0; index < count; index++)
 				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => nativeFrame } });
+		}
+		if (withDraft) {
+			feed(talking, 25);
+			feed(quiet, 63);
+			await waitFor(() => assert.equal(input.textContent, "Before Phrase 1 after"));
+			assert.deepEqual(messages, []);
+			feed(talking, 20);
+			button.click();
+			await waitFor(() => assert.equal(input.textContent, "Before Phrase 1 Phrase 2 after"));
+			assert.deepEqual(messages, []);
+			assert.deepEqual(page.errors, []);
+			return;
 		}
 		for (let phrase = 1; phrase <= 2; phrase++) {
 			feed(talking, 25);

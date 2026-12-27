@@ -72,6 +72,7 @@ function Microphone({
 	const current = useRef<AbortController | undefined>(undefined);
 	const [stop, setStop] = useState<() => void>();
 	const [error, setError] = useState("");
+	const [dictatingDraft, setDictatingDraft] = useState(false);
 	const [finishing, setFinishing] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
 	useLayoutEffect(() => {
@@ -89,20 +90,23 @@ function Microphone({
 			window.removeEventListener("keydown", toggle, true);
 		};
 	});
-	function checkDestination(preview: string) {
+	function checkDestination() {
 		if (document.hidden) throw new Error("Pi is not visible");
 		if (!composer) return;
 		if (!button.current?.getClientRects().length) throw new Error("Chat no longer visible");
 		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
 			throw new Error("Switch to Pi to use voice");
-		const value = composer.getValue();
-		if (preview ? value.length !== 1 || value[0] !== preview : value.length !== 0)
-			throw new Error(preview ? "Draft changed · voice stopped" : "Clear your draft to use voice");
+	}
+	function checkAutoSendDraft(preview: string) {
+		const value = composer?.getValue();
+		if (value && (preview ? value.length !== 1 || value[0] !== preview : value.length !== 0))
+			throw new Error("Draft changed · voice stopped");
 	}
 	async function start() {
 		if (hold.kind !== "ready") return;
 		resumeIn = undefined;
 		const speech = hold.held.plain;
+		const insertIntoDraft = (composer?.getValue().length ?? 0) > 0;
 		active?.abort();
 		const controller = new AbortController();
 		active = current.current = controller;
@@ -124,6 +128,7 @@ function Microphone({
 		);
 		latest.current?.listening(true);
 		setError("");
+		setDictatingDraft(insertIntoDraft);
 		setStop(() => () => controller.abort());
 		let pending = Promise.resolve();
 		let parts: string[] = [];
@@ -149,7 +154,7 @@ function Microphone({
 			}
 		}
 		const emit: SpeechUpdate = (pcm, kind) => {
-			if (kind === "preview" && queued) return;
+			if (kind === "preview" && (queued || insertIntoDraft)) return;
 			queued++;
 			pending = pending
 				.then(async () => {
@@ -167,16 +172,22 @@ function Microphone({
 					if (kind === "segment" && phrase) parts.push(phrase);
 					if (kind === "final") parts = [];
 					if (!text && kind !== "final") return;
-					checkDestination(preview);
+					checkDestination();
 					if (!composer) {
 						latest.current?.update(text, kind === "final");
 						return;
 					}
+					if (insertIntoDraft) {
+						if (kind === "final" && text && !composer.insert(text, { at: "caret", space: true }))
+							throw new Error("Could not insert dictation into the draft");
+						return;
+					}
+					checkAutoSendDraft(preview);
 					if (text !== preview && !composer.insert(text, { at: { start: 0, end: preview.length } }))
 						throw new Error("Check your draft");
 					preview = text;
 					if (kind !== "final" || !text) return;
-					checkDestination(text);
+					checkAutoSendDraft(text);
 					if (where?.session === undefined && keepListening) {
 						const handover = new window.EventTarget();
 						opening = true;
@@ -201,7 +212,7 @@ function Microphone({
 				});
 		};
 		try {
-			checkDestination("");
+			checkDestination();
 		} catch (reason) {
 			fail(String(reason));
 			return;
@@ -225,8 +236,10 @@ function Microphone({
 			? "Stop kaeno listening"
 			: "Start kaeno listening"
 		: stop
-			? "Stop listening and send"
-			: "Start listening · automatically send after 2 seconds of silence";
+			? dictatingDraft
+				? "Stop dictating into draft"
+				: "Stop listening and send"
+			: "Start listening · auto-send only when the input starts empty";
 	const icon = stop ? (
 		<span className={styles.wave} ref={wave} aria-hidden="true">
 			<i />
