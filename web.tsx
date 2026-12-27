@@ -1,0 +1,127 @@
+import { MicIcon } from "@earendil-works/elanor-icons-react/mic";
+import { Composer, IconButton } from "@earendil-works/elanor-react";
+import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
+import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useLayoutEffect, useRef, useState } from "react";
+import { listen } from "./microphone.ts";
+import { Speech } from "./own.ts";
+import styles from "./voice.module.css";
+
+export default defineFacet((_host, self) => {
+	composerPart(self, { slot: "controls", part: "km.voice.microphone", component: VoiceControl });
+});
+function VoiceControl({ where }: ComposerButtonProps) {
+	const me = useMe();
+	if (me?.kind !== "person" || !me.owner || !where.conversation) return null;
+	return <Microphone key={where.conversation} />;
+}
+let active: AbortController | undefined;
+function Microphone() {
+	const hold = useHeld(Speech, {}, [] as const);
+	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
+	const composer = Composer.useActions();
+	const button = useRef<HTMLButtonElement>(null);
+	const current = useRef<AbortController | undefined>(undefined);
+	const [stop, setStop] = useState<() => void>();
+	const [error, setError] = useState("");
+	const [finishing, setFinishing] = useState(false);
+	useLayoutEffect(() => () => current.current?.abort(), []);
+	function checkDestination() {
+		if (!button.current?.getClientRects().length || document.hidden) throw new Error("Chat no longer visible");
+		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
+			throw new Error("Switch to Pi to use voice");
+		if (composer.getValue().length) throw new Error("Clear your draft to use voice");
+	}
+	async function start() {
+		if (hold.kind !== "ready") return;
+		const speech = hold.held.plain;
+		active?.abort();
+		const controller = new AbortController();
+		active = current.current = controller;
+		const { signal } = controller;
+		signal.addEventListener("abort", () => {
+			setStop(undefined);
+			setFinishing(false);
+			if (active === controller) active = undefined;
+		});
+		document.addEventListener(
+			"visibilitychange",
+			() => {
+				if (document.hidden) controller.abort();
+			},
+			{ signal },
+		);
+		setError("");
+		setStop(() => () => controller.abort());
+		let pending = Promise.resolve();
+		let parts: string[] = [];
+		function fail(message: string) {
+			if (signal.aborted) return;
+			controller.abort();
+			setError(message);
+		}
+		function emit(pcm: Uint8Array, final: boolean) {
+			pending = pending
+				.then(async () => {
+					if (signal.aborted) return;
+					if (pcm.length) {
+						const result = await action.overlap((ctx) => speech.transcribe({ pcm }, ctx));
+						if (signal.aborted) return;
+						if (result.kind !== "done") throw new Error("Parakeet unavailable");
+						if (result.value) parts.push(result.value);
+					}
+					if (!final) return;
+					const text = parts.join(" ").trim();
+					parts = [];
+					if (!text) return;
+					checkDestination();
+					if (!composer.insert(text)) throw new Error("Could not insert voice message");
+					const value = composer.getValue();
+					if (value.length !== 1 || value[0] !== text) throw new Error("Check your draft");
+					composer.submit();
+				})
+				.catch((reason) => fail(reason.message));
+		}
+		try {
+			checkDestination();
+		} catch (reason) {
+			fail(String(reason));
+			return;
+		}
+		try {
+			const finish = await listen(signal, emit, () => fail("Microphone disconnected"));
+			if (!finish || signal.aborted) return;
+			setStop(() => () => {
+				setFinishing(true);
+				finish();
+				void pending.then(() => controller.abort());
+			});
+		} catch {
+			fail("Check microphone access");
+		}
+	}
+	const title = stop ? "Stop listening and send" : "Start listening · automatically send after 2 seconds of silence";
+	return (
+		<>
+			{error && (
+				<span role="alert" className={styles.error}>
+					{error}
+				</span>
+			)}
+			<IconButton
+				ref={button}
+				type="button"
+				className={styles.microphone}
+				hierarchy="tertiary"
+				aria-pressed={!!stop}
+				aria-label={title}
+				title={title}
+				disabled={finishing || hold.kind !== "ready"}
+				onClick={stop ?? start}
+			>
+				<MicIcon />
+			</IconButton>
+		</>
+	);
+}

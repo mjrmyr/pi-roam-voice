@@ -1,0 +1,32 @@
+import { frameSize, SpeechDetector, sampleRate } from "./speech.ts";
+
+export async function listen(signal: AbortSignal, emit: (pcm: Uint8Array, final: boolean) => void, failed: () => void) {
+	const context = new AudioContext({ sampleRate });
+	let stream: MediaStream | undefined;
+	function release() {
+		for (const track of stream?.getTracks() ?? []) track.stop();
+		if (context.state !== "closed") void context.close();
+	}
+	signal.addEventListener("abort", release, { once: true });
+	const resumed = context.resume();
+	stream = await navigator.mediaDevices.getUserMedia({
+		audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true },
+	});
+	if (signal.aborted) {
+		release();
+		return;
+	}
+	await resumed;
+	if (signal.aborted) return;
+	const input = context.createMediaStreamSource(stream);
+	const processor = context.createScriptProcessor(frameSize, 1, 1);
+	const detector = new SpeechDetector(emit);
+	processor.onaudioprocess = (event) => detector.append(event.inputBuffer.getChannelData(0));
+	stream.getAudioTracks()[0]?.addEventListener("ended", failed, { signal });
+	input.connect(processor).connect(context.destination);
+	return () => {
+		processor.onaudioprocess = null;
+		release();
+		detector.finish();
+	};
+}

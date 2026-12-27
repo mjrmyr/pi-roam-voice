@@ -1,0 +1,11 @@
+.microphone[aria-pressed="true"] {
+	color: #fff;
+	background: #b73944;
+}
+.microphone[aria-pressed="true"]:hover {
+	background: #9e303a;
+}
+.error {
+	font-size: 12px;
+	max-width: 16em;
+}
