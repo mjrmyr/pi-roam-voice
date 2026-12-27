@@ -61,7 +61,8 @@ function Microphone({
 	where: MentionWhere | undefined;
 	composer: ReturnType<typeof Composer.useActions> | undefined;
 }) {
-	const hold = useHeld(Speech, {}, [] as const);
+	const hold = useHeld(Speech, {}, ["draftOnly"]);
+	const draftOnly = hold.kind === "ready" && hold.held.data.draftOnly && composer !== undefined;
 	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
 	const latest = useRef(destination);
 	useLayoutEffect(() => {
@@ -126,6 +127,7 @@ function Microphone({
 		setStop(() => () => controller.abort());
 		let pending = Promise.resolve();
 		let parts: string[] = [];
+		const draftPhrases: string[] = [];
 		function fail(message: string) {
 			if (signal.aborted) return;
 			controller.abort();
@@ -148,7 +150,7 @@ function Microphone({
 			}
 		}
 		const emit: SpeechUpdate = (pcm, kind) => {
-			if (kind === "preview" && (queued || insertIntoDraft)) return;
+			if (kind === "preview" && (queued || insertIntoDraft || draftOnly)) return;
 			queued++;
 			pending = pending
 				.then(async () => {
@@ -158,8 +160,7 @@ function Microphone({
 					else if (pcm.length) {
 						const result = await action.overlap((ctx) => speech.transcribe({ pcm }, ctx));
 						if (signal.aborted) return;
-						if (result.kind !== "done")
-							throw new Error("Pi received audio, but Parakeet could not transcribe it");
+						if (result.kind !== "done") throw new Error("Pi received audio, but could not transcribe it");
 						phrase = result.value;
 					}
 					partial = kind === "preview" ? { bytes: pcm.length, text: phrase } : undefined;
@@ -173,6 +174,10 @@ function Microphone({
 					checkDestination();
 					if (!composer) {
 						latest.current?.update(text, kind === "final");
+						return;
+					}
+					if (draftOnly) {
+						if (kind === "final" && text) draftPhrases.push(text);
 						return;
 					}
 					if (insertIntoDraft) {
@@ -229,7 +234,17 @@ function Microphone({
 				keepListening = false;
 				setFinishing(true);
 				finish();
-				void pending.then(() => controller.abort());
+				void pending
+					.then(() => {
+						if (signal.aborted) return;
+						if (draftOnly && draftPhrases.length) {
+							checkDestination();
+							if (!composer?.insert(draftPhrases.join(" "), { at: "caret", space: true }))
+								throw new Error("Could not insert dictation into the draft");
+						}
+						controller.abort();
+					})
+					.catch((reason) => fail(reason.message));
 			});
 		} catch {
 			fail("Check microphone access");
@@ -240,10 +255,12 @@ function Microphone({
 			? "Stop kaeno listening"
 			: "Start kaeno listening"
 		: stop
-			? dictatingDraft
+			? dictatingDraft || draftOnly
 				? "Stop dictating into draft"
 				: "Stop listening and send"
-			: "Start listening · auto-send only when the input starts empty";
+			: draftOnly
+				? "Start listening · dictate into draft"
+				: "Start listening · auto-send only when the input starts empty";
 	const icon = stop ? (
 		<span className={styles.wave} ref={wave} aria-hidden="true">
 			<i />

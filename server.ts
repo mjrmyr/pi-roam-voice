@@ -3,12 +3,13 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { constant, defineFacet } from "@earendil-works/pi-roam/v1";
 import { admitOwner, Http } from "@earendil-works/pi-roam/v1/server";
 import { captureModulePath } from "./capture-path.ts";
 import { Speech } from "./own.ts";
+import { transcribeWithWhisper } from "./whisper.ts";
 
-function transcribe(pcm: Uint8Array): Promise<string> {
+function transcribeWithParakeet(pcm: Uint8Array): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const process = execFile(join(homedir(), ".local/bin/km-parakeet"), { timeout: 60000 }, (error, text) => {
 			if (error) reject(new Error("Local Parakeet failed"));
@@ -35,5 +36,9 @@ export default defineFacet((host, self) => {
 			},
 		},
 	});
-	host.serve(Speech, () => ({ transcribe: ({ pcm }) => transcribe(pcm) }), { admit: admitOwner });
+	const useWhisper = process.platform === "linux";
+	const transcribe = useWhisper ? transcribeWithWhisper : transcribeWithParakeet;
+	host.serve(Speech, () => ({ draftOnly: constant(useWhisper), transcribe: ({ pcm }) => transcribe(pcm) }), {
+		admit: admitOwner,
+	});
 });
