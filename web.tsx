@@ -80,7 +80,7 @@ function Microphone({
 	const [error, setError] = useState("");
 	const [dictatingDraft, setDictatingDraft] = useState(false);
 	const [finishing, setFinishing] = useState(false);
-	useLayoutEffect(() => () => current.current?.abort(), []);
+	useLayoutEffect(() => () => current.current?.abort("composer-unmounted"), []);
 	useLayoutEffect(() => {
 		if (!destination) return;
 		function toggle(event: KeyboardEvent) {
@@ -118,13 +118,16 @@ function Microphone({
 		resumeIn = undefined;
 		const speech = hold.held.plain;
 		const insertIntoDraft = (composer?.getValue().length ?? 0) > 0;
-		active?.abort();
+		active?.abort("another-recording-started");
 		const controller = new AbortController();
 		active = current.current = controller;
 		if (destination)
 			destination.cancel.addEventListener("abort", () => controller.abort(), { signal: controller.signal });
 		const { signal } = controller;
 		signal.addEventListener("abort", () => {
+			const reason: unknown = signal.reason;
+			if (reason === "composer-unmounted" || reason === "mic-tapped-again" || reason === "another-recording-started")
+				trace(reason);
 			trace("stopped");
 			latest.current?.listening(false);
 			setStop(undefined);
@@ -135,7 +138,7 @@ function Microphone({
 		latest.current?.listening(true);
 		setError("");
 		setDictatingDraft(insertIntoDraft);
-		setStop(() => () => controller.abort());
+		setStop(() => () => controller.abort("mic-tapped-again"));
 		let pending = Promise.resolve();
 		let parts: string[] = [];
 		function fail(message: string) {
@@ -247,7 +250,7 @@ function Microphone({
 				keepListening = false;
 				setFinishing(true);
 				finish();
-				void pending.then(() => controller.abort());
+				void pending.then(() => controller.abort("mic-tapped-again"));
 			});
 		} catch {
 			trace("capture-error");

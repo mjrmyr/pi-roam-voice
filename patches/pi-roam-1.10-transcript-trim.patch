@@ -1,0 +1,16 @@
+--- a/plugins/transcript/list/plain-list.tsx
++++ b/plugins/transcript/list/plain-list.tsx
+@@ -325,9 +325,10 @@
+ 			};
+ 			if (s.owner.kind === "end") {
+ 				// Filling a tall viewport stops short of the trim's bound, so the two never take turns.
+-				if (!gestured() && length - s.from > TRIM_PAST)
+-					drawFrom(Math.min(length - KEEP_ROWS, selected(content.current, s) ?? length));
+-				else if (room < view && above && length - s.from + STEP_ROWS <= TRIM_PAST) drawFrom(s.from - STEP_ROWS);
++				if (!gestured() && length - s.from > TRIM_PAST) {
++					const trimTo = Math.min(length - KEEP_ROWS, selected(content.current, s) ?? length);
++					if (trimTo > s.from) drawFrom(trimTo);
++				} else if (room < view && above && length - s.from + STEP_ROWS <= TRIM_PAST) drawFrom(s.from - STEP_ROWS);
+ 				else if (room < view && !above) asks();
+ 				return;
+ 			}

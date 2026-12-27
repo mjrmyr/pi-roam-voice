@@ -19,6 +19,9 @@ const CaptureEvent = oneOf(
 	"transcription-returned",
 	"failed",
 	"stopped",
+	"composer-unmounted",
+	"mic-tapped-again",
+	"another-recording-started",
 );
 
 export type CaptureTrace = (event: Static<typeof CaptureEvent>) => void;
