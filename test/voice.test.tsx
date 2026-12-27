@@ -7,7 +7,8 @@ import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
 import { Speech } from "../own.ts";
-import { frameSize, SpeechDetector } from "../speech.ts";
+import { SpeechFrames } from "../resample.ts";
+import { frameSize, SpeechDetector, sampleRate } from "../speech.ts";
 import voice from "../web.tsx";
 
 const talking = new Float32Array(frameSize).fill(0.1);
@@ -49,6 +50,22 @@ it("recognizes short, soft speech and still waits two seconds before sending", (
 	assert.deepEqual(updates, ["preview"]);
 	detector.append(background);
 	assert.deepEqual(updates, ["preview", "final"]);
+});
+
+it("converts device-rate audio to continuous 16 kHz frames across input buffers", () => {
+	for (const inputRate of [44100, 48000]) {
+		const recorded: number[] = [];
+		const frames = new SpeechFrames(inputRate, (frame) => recorded.push(...frame));
+		const input = Float32Array.from({ length: inputRate }, (_, index) =>
+			Math.sin((2 * Math.PI * 1000 * (index + 0.5)) / inputRate),
+		);
+		for (let offset = 0; offset < input.length; offset += 2048) frames.append(input.subarray(offset, offset + 2048));
+		assert.equal(recorded.length, Math.floor(sampleRate / frameSize) * frameSize);
+		for (const [index, sample] of recorded.entries()) {
+			const expected = Math.sin((2 * Math.PI * 1000 * (index + 0.5)) / sampleRate);
+			assert.ok(Math.abs(sample - expected) < 0.02);
+		}
+	}
 });
 
 const session = ids.session("session");
@@ -104,7 +121,12 @@ async function testVoiceMessages(where: MentionWhere) {
 		Object.defineProperty(prototype, "getClientRects", { value: () => [{}], configurable: true });
 		let stopped = false;
 		const processor = { onaudioprocess: undefined as undefined | ((event: unknown) => void), connect() {} };
+		const nativeRate = 48000;
 		class AudioInput {
+			readonly sampleRate = nativeRate;
+			constructor(...options: unknown[]) {
+				assert.equal(options.length, 0);
+			}
 			resume() {}
 			close() {}
 			createMediaStreamSource() {
@@ -134,8 +156,9 @@ async function testVoiceMessages(where: MentionWhere) {
 		button.click();
 		await waitFor(() => assert.ok(processor.onaudioprocess));
 		function feed(frame: Float32Array, count: number) {
+			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
 			for (let index = 0; index < count; index++)
-				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => frame } });
+				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => nativeFrame } });
 		}
 		for (let phrase = 1; phrase <= 2; phrase++) {
 			feed(talking, 25);
