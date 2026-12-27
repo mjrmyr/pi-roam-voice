@@ -5,6 +5,7 @@ import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/
 import { useLayoutEffect, useRef, useState } from "react";
 import { listen } from "./microphone.ts";
 import { Speech } from "./own.ts";
+import type { SpeechUpdate } from "./speech.ts";
 import styles from "./voice.module.css";
 
 export default defineFacet((_host, self) => {
@@ -20,17 +21,20 @@ function Microphone() {
 	const hold = useHeld(Speech, {}, [] as const);
 	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
 	const composer = Composer.useActions();
+	const wave = useRef<HTMLSpanElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const current = useRef<AbortController | undefined>(undefined);
 	const [stop, setStop] = useState<() => void>();
 	const [error, setError] = useState("");
 	const [finishing, setFinishing] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
-	function checkDestination() {
+	function checkDestination(preview: string) {
 		if (!button.current?.getClientRects().length || document.hidden) throw new Error("Chat no longer visible");
 		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
 			throw new Error("Switch to Pi to use voice");
-		if (composer.getValue().length) throw new Error("Clear your draft to use voice");
+		const value = composer.getValue();
+		if (preview ? value.length !== 1 || value[0] !== preview : value.length !== 0)
+			throw new Error(preview ? "Draft changed · voice stopped" : "Clear your draft to use voice");
 	}
 	async function start() {
 		if (hold.kind !== "ready") return;
@@ -60,36 +64,60 @@ function Microphone() {
 			controller.abort();
 			setError(message);
 		}
-		function emit(pcm: Uint8Array, final: boolean) {
+		let preview = "";
+		let queued = 0;
+		let partial: { bytes: number; text: string } | undefined;
+		const levels = [0, 0, 0, 0, 0];
+		function level(volume: number) {
+			levels.shift();
+			levels.push(Math.min(1, Math.sqrt(Math.max(0, volume - 0.004) * 10)));
+			const bars = wave.current?.children;
+			if (!bars) return;
+			for (const [index, bar] of Array.from(bars).entries()) {
+				bar.setAttribute("style", `height:${3 + 15 * levels[index]}px`);
+			}
+		}
+		const emit: SpeechUpdate = (pcm, kind) => {
+			if (kind === "preview" && queued) return;
+			queued++;
 			pending = pending
 				.then(async () => {
 					if (signal.aborted) return;
-					if (pcm.length) {
+					let phrase = "";
+					if (partial?.bytes === pcm.length) phrase = partial.text;
+					else if (pcm.length) {
 						const result = await action.overlap((ctx) => speech.transcribe({ pcm }, ctx));
 						if (signal.aborted) return;
 						if (result.kind !== "done") throw new Error("Parakeet unavailable");
-						if (result.value) parts.push(result.value);
+						phrase = result.value;
 					}
-					if (!final) return;
-					const text = parts.join(" ").trim();
-					parts = [];
-					if (!text) return;
-					checkDestination();
-					if (!composer.insert(text)) throw new Error("Could not insert voice message");
-					const value = composer.getValue();
-					if (value.length !== 1 || value[0] !== text) throw new Error("Check your draft");
+					partial = kind === "preview" ? { bytes: pcm.length, text: phrase } : undefined;
+					const text = [...parts, phrase].join(" ").trim();
+					if (kind === "segment" && phrase) parts.push(phrase);
+					if (kind === "final") parts = [];
+					if (!text && kind !== "final") return;
+					checkDestination(preview);
+					if (text !== preview && !composer.insert(text, { at: { start: 0, end: preview.length } }))
+						throw new Error("Check your draft");
+					preview = text;
+					if (kind !== "final" || !text) return;
+					checkDestination(text);
 					composer.submit();
+					preview = "";
 				})
-				.catch((reason) => fail(reason.message));
-		}
+				.catch((reason) => fail(reason.message))
+				.finally(() => {
+					queued--;
+				});
+		};
 		try {
-			checkDestination();
+			checkDestination("");
 		} catch (reason) {
 			fail(String(reason));
 			return;
 		}
 		try {
-			const finish = await listen(signal, emit, () => fail("Microphone disconnected"));
+			const finish = await listen(signal, emit, level, () => fail("Microphone disconnected"));
 			if (!finish || signal.aborted) return;
 			setStop(() => () => {
 				setFinishing(true);
@@ -119,19 +147,29 @@ function Microphone() {
 				disabled={finishing || hold.kind !== "ready"}
 				onClick={stop ?? start}
 			>
-				<svg
-					aria-hidden="true"
-					width="20"
-					height="20"
-					viewBox="0 0 24 24"
-					stroke="currentColor"
-					strokeWidth="1.8"
-					fill="none"
-					strokeLinecap="round"
-				>
-					<rect x="9" y="2" width="6" height="13" rx="3" />
-					<path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3" />
-				</svg>
+				{stop ? (
+					<span className={styles.wave} ref={wave} aria-hidden="true">
+						<i />
+						<i />
+						<i />
+						<i />
+						<i />
+					</span>
+				) : (
+					<svg
+						aria-hidden="true"
+						width="20"
+						height="20"
+						viewBox="0 0 24 24"
+						stroke="currentColor"
+						strokeWidth="1.8"
+						fill="none"
+						strokeLinecap="round"
+					>
+						<rect x="9" y="2" width="6" height="13" rx="3" />
+						<path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3" />
+					</svg>
+				)}
 			</IconButton>
 		</>
 	);

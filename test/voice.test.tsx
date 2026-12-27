@@ -15,7 +15,7 @@ it("ignores idle silence, keeps long speech together and flushes manual stop onc
 	const finals: boolean[] = [];
 	const detector = new SpeechDetector((pcm, final) => {
 		assert.ok(pcm.length <= 480000);
-		finals.push(final);
+		if (final !== "preview") finals.push(final === "final");
 	});
 	for (let index = 0; index < 100; index++) detector.append(quiet);
 	assert.deepEqual(finals, []);
@@ -95,8 +95,14 @@ it("sends each phrase through the same composer after two seconds, then stops on
 				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => frame } });
 		}
 		for (let phrase = 1; phrase <= 2; phrase++) {
-			feed(talking, 15);
+			feed(talking, 25);
+			const wave = button.querySelector("span[aria-hidden=true]");
+			const bar = wave?.querySelector("i");
+			assert.ok(bar && Number.parseFloat(bar.style.height) > 10);
+			await waitFor(() => assert.equal(page.screen.getByRole("textbox").textContent, `Phrase ${phrase * 2 - 1}`));
 			feed(quiet, 62);
+			assert.equal(bar?.style.height, "3px");
+			await waitFor(() => assert.equal(page.screen.getByRole("textbox").textContent, `Phrase ${phrase * 2}`));
 			assert.equal(messages.length, phrase - 1);
 			feed(quiet, 1);
 			await waitFor(() => assert.equal(messages.length, phrase));
@@ -106,7 +112,7 @@ it("sends each phrase through the same composer after two seconds, then stops on
 		button.click();
 		await waitFor(() => assert.equal(button.getAttribute("aria-pressed"), "false"));
 		assert.equal(stopped, true);
-		assert.deepEqual(messages, [["Phrase 1"], ["Phrase 2"], ["Phrase 3"]]);
+		assert.deepEqual(messages, [["Phrase 2"], ["Phrase 4"], ["Phrase 5"]]);
 		assert.deepEqual(page.errors, []);
 	} finally {
 		Reflect.deleteProperty(globalThis, "AudioContext");

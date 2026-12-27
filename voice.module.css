@@ -9,3 +9,16 @@
 	font-size: 12px;
 	max-width: 16em;
 }
+.wave {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 20px;
+}
+.wave i {
+	width: 2px;
+	height: 3px;
+	background: currentColor;
+	border-radius: 2px;
+	transition: height 60ms linear;
+}
