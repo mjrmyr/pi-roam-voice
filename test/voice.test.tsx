@@ -6,6 +6,8 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
+import kaeno from "../../kaeno/web.tsx";
+import quoteSelection from "../../quote-selection/web.tsx";
 import { Speech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
 import { frameSize, SpeechDetector, sampleRate } from "../speech.ts";
@@ -90,6 +92,9 @@ it("keeps listening only in the session created by the first voice message", () 
 it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 
+it("leaves the mic in the phone composer with Kaeno and Quote Selection enabled", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "phone"));
+
 it("inserts dictation at the caret of an existing draft without sending it", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "draft"));
 
@@ -99,12 +104,16 @@ it("shows when a browser grants permission but delivers no audio", () =>
 it("survives the permission prompt but stops when a recording is backgrounded", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "permission"));
 
-async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "no-audio" | "permission" = "send") {
+async function testVoiceMessages(
+	where: MentionWhere,
+	mode: "send" | "draft" | "no-audio" | "permission" | "phone" = "send",
+) {
 	const messages: unknown[] = [];
 	let transcription = 0;
 	const fresh = where.session === undefined;
 	const page = await pageStandIns(
 		{
+			viewport: mode === "phone" ? { width: 390, height: 844, phone: true } : undefined,
 			as: { person: ids.person("owner"), name: "Owner", owner: true },
 			tree: {
 				workspace: PI_WORKSPACE,
@@ -113,7 +122,15 @@ async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "
 				children: [{ workspace: session, kind: ids.kind("pi.sessions.session"), name: "New session" }],
 			},
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
-			facets: [{ name: "km.voice", facet: voice }],
+			facets: [
+				...(mode === "phone"
+					? [
+							{ name: "km.kaeno", facet: kaeno },
+							{ name: "km.quote-selection", facet: quoteSelection },
+						]
+					: []),
+				{ name: "km.voice", facet: voice },
+			],
 			serve: [
 				{
 					serve(host) {
@@ -142,6 +159,7 @@ async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "
 		}
 		show(where);
 		let button = await page.screen.findByRole("button", { name: /Start listening/ });
+		if (mode === "phone") assert.equal(page.screen.queryByRole("button", { name: "More" }), null);
 		const prototype = Object.getPrototypeOf(button) as HTMLButtonElement;
 		Object.defineProperty(prototype, "getClientRects", { value: () => [{}], configurable: true });
 		let stopped = false;
