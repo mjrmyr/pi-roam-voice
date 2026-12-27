@@ -1,4 +1,3 @@
-import { MicIcon } from "@earendil-works/elanor-icons-react/mic";
 import { Composer, IconButton } from "@earendil-works/elanor-react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
@@ -120,7 +119,19 @@ function Microphone() {
 				disabled={finishing || hold.kind !== "ready"}
 				onClick={stop ?? start}
 			>
-				<MicIcon />
+				<svg
+					aria-hidden="true"
+					width="20"
+					height="20"
+					viewBox="0 0 24 24"
+					stroke="currentColor"
+					strokeWidth="1.8"
+					fill="none"
+					strokeLinecap="round"
+				>
+					<rect x="9" y="2" width="6" height="13" rx="3" />
+					<path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3" />
+				</svg>
 			</IconButton>
 		</>
 	);
