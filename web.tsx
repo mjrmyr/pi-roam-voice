@@ -1,26 +1,45 @@
 import { Composer, IconButton } from "@earendil-works/elanor-react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
-import { useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
+import { Components, componentOf, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useRef, useState } from "react";
+import { CommandMicrophone, type VoiceDestination } from "./contract.web.ts";
 import { listen } from "./microphone.ts";
 import { Speech } from "./own.ts";
 import type { SpeechUpdate } from "./speech.ts";
 import styles from "./voice.module.css";
 
 export default defineFacet((_host, self) => {
+	self.contribute(Components, [componentOf(CommandMicrophone, Commands)]);
 	composerPart(self, { slot: "controls", part: "km.voice.microphone", component: VoiceControl });
 });
 function VoiceControl({ where }: ComposerButtonProps) {
 	const me = useMe();
 	if (me?.kind !== "person" || !me.owner || !where.conversation) return null;
-	return <Microphone key={where.conversation} />;
+	return <Dictation key={where.conversation} />;
+}
+function Commands(destination: VoiceDestination) {
+	const me = useMe();
+	return me?.kind === "person" && me.owner ? <Microphone destination={destination} composer={undefined} /> : null;
+}
+function Dictation() {
+	const composer = Composer.useActions();
+	return <Microphone destination={undefined} composer={composer} />;
 }
 let active: AbortController | undefined;
-function Microphone() {
+function Microphone({
+	destination,
+	composer,
+}: {
+	destination: VoiceDestination | undefined;
+	composer: ReturnType<typeof Composer.useActions> | undefined;
+}) {
 	const hold = useHeld(Speech, {}, [] as const);
 	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
-	const composer = Composer.useActions();
+	const latest = useRef(destination);
+	useLayoutEffect(() => {
+		latest.current = destination;
+	});
 	const wave = useRef<HTMLSpanElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const current = useRef<AbortController | undefined>(undefined);
@@ -30,6 +49,7 @@ function Microphone() {
 	useLayoutEffect(() => () => current.current?.abort(), []);
 	function checkDestination(preview: string) {
 		if (!button.current?.getClientRects().length || document.hidden) throw new Error("Chat no longer visible");
+		if (!composer) return;
 		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
 			throw new Error("Switch to Pi to use voice");
 		const value = composer.getValue();
@@ -42,6 +62,8 @@ function Microphone() {
 		active?.abort();
 		const controller = new AbortController();
 		active = current.current = controller;
+		if (destination)
+			destination.cancel.addEventListener("abort", () => controller.abort(), { signal: controller.signal });
 		const { signal } = controller;
 		signal.addEventListener("abort", () => {
 			setStop(undefined);
@@ -97,6 +119,10 @@ function Microphone() {
 					if (kind === "final") parts = [];
 					if (!text && kind !== "final") return;
 					checkDestination(preview);
+					if (!composer) {
+						latest.current?.update(text, kind === "final");
+						return;
+					}
 					if (text !== preview && !composer.insert(text, { at: { start: 0, end: preview.length } }))
 						throw new Error("Check your draft");
 					preview = text;
@@ -119,6 +145,7 @@ function Microphone() {
 		try {
 			const finish = await listen(signal, emit, level, () => fail("Microphone disconnected"));
 			if (!finish || signal.aborted) return;
+			if (destination) return;
 			setStop(() => () => {
 				setFinishing(true);
 				finish();
@@ -128,7 +155,13 @@ function Microphone() {
 			fail("Check microphone access");
 		}
 	}
-	const title = stop ? "Stop listening and send" : "Start listening · automatically send after 2 seconds of silence";
+	const title = destination
+		? stop
+			? "Stop kaeno listening"
+			: "Start kaeno listening"
+		: stop
+			? "Stop listening and send"
+			: "Start listening · automatically send after 2 seconds of silence";
 	return (
 		<>
 			{error && (
