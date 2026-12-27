@@ -75,9 +75,12 @@ it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 
 it("inserts dictation at the caret of an existing draft without sending it", () =>
-	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, true));
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "draft"));
 
-async function testVoiceMessages(where: MentionWhere, withDraft = false) {
+it("shows when a browser grants permission but delivers no audio", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "no-audio"));
+
+async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "no-audio" = "send") {
 	const messages: unknown[] = [];
 	let transcription = 0;
 	const fresh = where.session === undefined;
@@ -127,10 +130,11 @@ async function testVoiceMessages(where: MentionWhere, withDraft = false) {
 		const nativeRate = 48000;
 		class AudioInput {
 			readonly sampleRate = nativeRate;
+			readonly state = "running";
 			constructor(...options: unknown[]) {
 				assert.equal(options.length, 0);
 			}
-			resume() {}
+			async resume() {}
 			close() {}
 			createMediaStreamSource() {
 				return { connect: () => processor };
@@ -157,7 +161,7 @@ async function testVoiceMessages(where: MentionWhere, withDraft = false) {
 		});
 		await waitFor(() => assert.ok(!button.hasAttribute("disabled")));
 		const input = page.screen.getByRole("textbox");
-		if (withDraft) {
+		if (mode === "draft") {
 			await page.user.type(input, "Before after");
 			const text = input.querySelector("[data-composer-text]")?.firstChild ?? input.firstChild;
 			assert.equal(text?.nodeType, Node.TEXT_NODE);
@@ -166,12 +170,19 @@ async function testVoiceMessages(where: MentionWhere, withDraft = false) {
 		}
 		button.click();
 		await waitFor(() => assert.ok(processor.onaudioprocess));
+		if (mode === "no-audio") {
+			const alert = await page.screen.findByRole("alert", {}, { timeout: 6000 });
+			assert.match(alert.textContent ?? "", /browser sent no audio/);
+			assert.equal(stopped, true);
+			assert.deepEqual(messages, []);
+			return;
+		}
 		function feed(frame: Float32Array, count: number) {
 			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
 			for (let index = 0; index < count; index++)
 				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => nativeFrame } });
 		}
-		if (withDraft) {
+		if (mode === "draft") {
 			feed(talking, 25);
 			feed(quiet, 63);
 			await waitFor(() => assert.equal(input.textContent, "Before Phrase 1 after"));

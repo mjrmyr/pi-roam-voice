@@ -164,13 +164,17 @@ function Microphone({
 					else if (pcm.length) {
 						const result = await action.overlap((ctx) => speech.transcribe({ pcm }, ctx));
 						if (signal.aborted) return;
-						if (result.kind !== "done") throw new Error("Parakeet unavailable");
+						if (result.kind !== "done")
+							throw new Error("Pi received audio, but Parakeet could not transcribe it");
 						phrase = result.value;
 					}
 					partial = kind === "preview" ? { bytes: pcm.length, text: phrase } : undefined;
 					const text = [...parts, phrase].join(" ").trim();
 					if (kind === "segment" && phrase) parts.push(phrase);
 					if (kind === "final") parts = [];
+					if (composer && kind === "final" && !text && pcm.length)
+						setError("Pi received audio, but recognized no words");
+					else if (composer && text) setError("");
 					if (!text && kind !== "final") return;
 					checkDestination();
 					if (!composer) {
@@ -218,7 +222,7 @@ function Microphone({
 			return;
 		}
 		try {
-			const finish = await listen(signal, emit, level, () => fail("Microphone disconnected"));
+			const finish = await listen(signal, emit, level, fail);
 			if (!finish || signal.aborted) return;
 			if (destination) return;
 			setStop(() => () => {
