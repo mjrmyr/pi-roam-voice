@@ -1,10 +1,11 @@
 import { Composer, IconButton } from "@earendil-works/elanor-react";
-import { defineFacet, type SessionId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, defineFacet, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { Components, componentOf, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CaptureTrace, VoiceCaptureTrace } from "./capture-trace.ts";
 import { CommandMicrophone, type VoiceDestination } from "./contract.web.ts";
 import { listen } from "./microphone.ts";
 import { Speech } from "./own.ts";
@@ -62,6 +63,11 @@ function Microphone({
 	composer: ReturnType<typeof Composer.useActions> | undefined;
 }) {
 	const hold = useHeld(Speech, {}, [] as const);
+	const traceHold = useHeld(
+		VoiceCaptureTrace,
+		!destination && /iPhone|iPad/.test(navigator.userAgent) ? {} : undefined,
+		[] as const,
+	);
 	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
 	const latest = useRef(destination);
 	useLayoutEffect(() => {
@@ -104,6 +110,11 @@ function Microphone({
 	}
 	async function start() {
 		if (hold.kind !== "ready") return;
+		const trace: CaptureTrace = (event) => {
+			if (traceHold.kind === "ready")
+				void traceHold.held.plain.record({ event }, BACKGROUND_CONTEXT).catch(() => {});
+		};
+		trace("started");
 		resumeIn = undefined;
 		const speech = hold.held.plain;
 		const insertIntoDraft = (composer?.getValue().length ?? 0) > 0;
@@ -114,6 +125,7 @@ function Microphone({
 			destination.cancel.addEventListener("abort", () => controller.abort(), { signal: controller.signal });
 		const { signal } = controller;
 		signal.addEventListener("abort", () => {
+			trace("stopped");
 			latest.current?.listening(false);
 			setStop(undefined);
 			setFinishing(false);
@@ -128,6 +140,7 @@ function Microphone({
 		let parts: string[] = [];
 		function fail(message: string) {
 			if (signal.aborted) return;
+			trace("failed");
 			controller.abort();
 			if (latest.current) latest.current.error(message);
 			else setError(message);
@@ -156,10 +169,12 @@ function Microphone({
 					let phrase = "";
 					if (partial?.bytes === pcm.length) phrase = partial.text;
 					else if (pcm.length) {
+						trace("transcribing");
 						const result = await action.overlap((ctx) => speech.transcribe({ pcm }, ctx));
 						if (signal.aborted) return;
 						if (result.kind !== "done")
 							throw new Error("Pi received audio, but Parakeet could not transcribe it");
+						trace("transcription-returned");
 						phrase = result.value;
 					}
 					partial = kind === "preview" ? { bytes: pcm.length, text: phrase } : undefined;
@@ -216,10 +231,13 @@ function Microphone({
 			return;
 		}
 		try {
-			const finish = await listen(signal, emit, level, fail);
+			const finish = await listen(signal, emit, level, fail, trace);
 			if (!finish || signal.aborted) return;
 			function stopWhenHidden() {
-				if (document.hidden) fail("Voice stopped because Pi went into the background");
+				if (document.hidden) {
+					trace("going-background");
+					fail("Voice stopped because Pi went into the background");
+				}
 			}
 			document.addEventListener("visibilitychange", stopWhenHidden, { signal });
 			stopWhenHidden();
@@ -232,6 +250,7 @@ function Microphone({
 				void pending.then(() => controller.abort());
 			});
 		} catch {
+			trace("capture-error");
 			fail("Check microphone access");
 		}
 	}
