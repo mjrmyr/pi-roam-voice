@@ -71,10 +71,10 @@ function Microphone() {
 		function level(volume: number) {
 			levels.shift();
 			levels.push(Math.min(1, Math.sqrt(Math.max(0, volume - 0.004) * 10)));
-			const bars = wave.current?.children;
+			const bars = wave.current?.querySelectorAll("i");
 			if (!bars) return;
-			for (const [index, bar] of Array.from(bars).entries()) {
-				bar.setAttribute("style", `height:${3 + 15 * levels[index]}px`);
+			for (const [index, bar] of bars.entries()) {
+				bar.style.height = `${3 + 15 * levels[index]}px`;
 			}
 		}
 		const emit: SpeechUpdate = (pcm, kind) => {
