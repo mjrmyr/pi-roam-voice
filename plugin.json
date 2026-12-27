@@ -1,0 +1,6 @@
+{
+	"name": "km.voice",
+	"version": "0.1.0",
+	"title": "Voice messages",
+	"description": "Send speech to Pi after two seconds of silence using local Parakeet."
+}
