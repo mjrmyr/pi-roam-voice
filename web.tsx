@@ -119,13 +119,7 @@ function Microphone({
 			setFinishing(false);
 			if (active === controller) active = undefined;
 		});
-		document.addEventListener(
-			"visibilitychange",
-			() => {
-				if (document.hidden) controller.abort();
-			},
-			{ signal },
-		);
+
 		latest.current?.listening(true);
 		setError("");
 		setDictatingDraft(insertIntoDraft);
@@ -224,6 +218,12 @@ function Microphone({
 		try {
 			const finish = await listen(signal, emit, level, fail);
 			if (!finish || signal.aborted) return;
+			function stopWhenHidden() {
+				if (document.hidden) fail("Voice stopped because Pi went into the background");
+			}
+			document.addEventListener("visibilitychange", stopWhenHidden, { signal });
+			stopWhenHidden();
+			if (signal.aborted) return;
 			if (destination) return;
 			setStop(() => () => {
 				keepListening = false;

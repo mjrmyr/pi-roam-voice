@@ -80,7 +80,10 @@ it("inserts dictation at the caret of an existing draft without sending it", () 
 it("shows when a browser grants permission but delivers no audio", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "no-audio"));
 
-async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "no-audio" = "send") {
+it("survives the permission prompt but stops when a recording is backgrounded", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "permission"));
+
+async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "no-audio" | "permission" = "send") {
 	const messages: unknown[] = [];
 	let transcription = 0;
 	const fresh = where.session === undefined;
@@ -144,18 +147,34 @@ async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "
 			}
 		}
 		Object.defineProperty(globalThis, "AudioContext", { value: AudioInput, configurable: true });
+		function setHidden(hidden: boolean) {
+			Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+			document.dispatchEvent(new Event("visibilitychange"));
+		}
+		let permissionOpened = false;
+		let grantPermission: () => void = () => {};
+		const permission = new Promise<void>((grant) => {
+			grantPermission = grant;
+		});
 		Object.defineProperty(navigator, "mediaDevices", {
 			value: {
-				getUserMedia: async () => ({
-					getTracks: () => [
-						{
-							stop() {
-								stopped = true;
+				getUserMedia: async () => {
+					if (mode === "permission") {
+						setHidden(true);
+						permissionOpened = true;
+						await permission;
+					}
+					return {
+						getTracks: () => [
+							{
+								stop() {
+									stopped = true;
+								},
 							},
-						},
-					],
-					getAudioTracks: () => [],
-				}),
+						],
+						getAudioTracks: () => [],
+					};
+				},
 			},
 			configurable: true,
 		});
@@ -169,6 +188,22 @@ async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "
 			document.dispatchEvent(new Event("selectionchange"));
 		}
 		button.click();
+		if (mode === "permission") {
+			await waitFor(() => assert.ok(permissionOpened));
+			assert.equal(stopped, false);
+			setHidden(false);
+			grantPermission();
+			await waitFor(() => assert.ok(processor.onaudioprocess));
+			await page.screen.findByRole("button", { name: /Stop listening and send/ });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			setHidden(true);
+			await waitFor(() =>
+				assert.match(page.screen.getByRole("alert").textContent ?? "", /went into the background/),
+			);
+			assert.equal(stopped, true);
+			assert.deepEqual(messages, []);
+			return;
+		}
 		await waitFor(() => assert.ok(processor.onaudioprocess));
 		if (mode === "no-audio") {
 			const alert = await page.screen.findByRole("alert", {}, { timeout: 6000 });
@@ -226,6 +261,7 @@ async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "
 		assert.deepEqual(messages, [["Phrase 2"], ["Phrase 4"], ["Phrase 5"]]);
 		assert.deepEqual(page.errors, []);
 	} finally {
+		Reflect.deleteProperty(document, "hidden");
 		Reflect.deleteProperty(globalThis, "AudioContext");
 		await page.close(context);
 	}
