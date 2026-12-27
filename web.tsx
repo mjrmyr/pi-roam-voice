@@ -15,8 +15,8 @@ export default defineFacet((_host, self) => {
 });
 function VoiceControl({ where }: ComposerButtonProps) {
 	const me = useMe();
-	if (me?.kind !== "person" || !me.owner || !where.conversation) return null;
-	return <Dictation key={where.conversation} />;
+	if (me?.kind !== "person" || !me.owner) return null;
+	return <Dictation key={where.conversation ?? where.workspace} />;
 }
 function Commands(destination: VoiceDestination) {
 	const me = useMe();

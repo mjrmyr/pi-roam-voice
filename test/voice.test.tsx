@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { allow, constant, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -26,8 +27,12 @@ it("ignores idle silence, keeps long speech together and flushes manual stop onc
 	assert.deepEqual(finals, [false, true]);
 });
 
-it("sends each phrase through the same composer after two seconds, then stops on click", async () => {
-	const session = ids.session("session");
+const session = ids.session("session");
+it("sends voice messages from the new session screen", () => testVoiceMessages({ workspace: session }));
+it("sends voice messages in an existing session", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
+
+async function testVoiceMessages(where: MentionWhere) {
 	const messages: unknown[] = [];
 	let transcription = 0;
 	const page = await pageStandIns(
@@ -54,7 +59,7 @@ it("sends each phrase through the same composer after two seconds, then stops on
 				send={async (parts) => {
 					messages.push(parts);
 				}}
-				where={{ workspace: session, session, conversation: ids.conversation("1") }}
+				where={where}
 			/>,
 		);
 		const button = await page.screen.findByRole("button", { name: /Start listening/ });
@@ -118,4 +123,4 @@ it("sends each phrase through the same composer after two seconds, then stops on
 		Reflect.deleteProperty(globalThis, "AudioContext");
 		await page.close(context);
 	}
-});
+}
