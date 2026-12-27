@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import { constant, defineFacet } from "@earendil-works/pi-roam/v1";
+import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { admitOwner, Http } from "@earendil-works/pi-roam/v1/server";
 import { captureModulePath } from "./capture-path.ts";
 import { Speech } from "./own.ts";
@@ -36,9 +36,8 @@ export default defineFacet((host, self) => {
 			},
 		},
 	});
-	const useWhisper = process.platform === "linux";
-	const transcribe = useWhisper ? transcribeWithWhisper : transcribeWithParakeet;
-	host.serve(Speech, () => ({ draftOnly: constant(useWhisper), transcribe: ({ pcm }) => transcribe(pcm) }), {
+	const transcribe = process.platform === "linux" ? transcribeWithWhisper : transcribeWithParakeet;
+	host.serve(Speech, () => ({ transcribe: ({ pcm }) => transcribe(pcm) }), {
 		admit: admitOwner,
 	});
 });

@@ -85,8 +85,6 @@ it("wraps 16 kHz mono PCM as a WAV without changing its samples", () => {
 });
 
 const session = ids.session("session");
-it("puts Linux dictation in an empty draft only after Stop, without sending", () =>
-	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "linux"));
 it("keeps listening only in the session created by the first voice message", () =>
 	testVoiceMessages({ workspace: PI_WORKSPACE }));
 it("sends voice messages in an existing session", () =>
@@ -101,10 +99,7 @@ it("shows when a browser grants permission but delivers no audio", () =>
 it("survives the permission prompt but stops when a recording is backgrounded", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "permission"));
 
-async function testVoiceMessages(
-	where: MentionWhere,
-	mode: "send" | "draft" | "linux" | "no-audio" | "permission" = "send",
-) {
+async function testVoiceMessages(where: MentionWhere, mode: "send" | "draft" | "no-audio" | "permission" = "send") {
 	const messages: unknown[] = [];
 	let transcription = 0;
 	const fresh = where.session === undefined;
@@ -122,14 +117,9 @@ async function testVoiceMessages(
 			serve: [
 				{
 					serve(host) {
-						host.serve(
-							Speech,
-							() => ({
-								draftOnly: constant(mode === "linux"),
-								transcribe: async () => `Phrase ${++transcription}`,
-							}),
-							{ admit: () => constant(allow({})) },
-						);
+						host.serve(Speech, () => ({ transcribe: async () => `Phrase ${++transcription}` }), {
+							admit: () => constant(allow({})),
+						});
 					},
 				},
 			],
@@ -242,19 +232,6 @@ async function testVoiceMessages(
 			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
 			for (let index = 0; index < count; index++)
 				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => nativeFrame } });
-		}
-		if (mode === "linux") {
-			feed(talking, 30);
-			feed(quiet, 65);
-			await waitFor(() => assert.equal(transcription, 1));
-			assert.equal(input.textContent, "");
-			assert.deepEqual(messages, []);
-			feed(talking, 20);
-			button.click();
-			await waitFor(() => assert.equal(input.textContent, "Phrase 1 Phrase 2"));
-			assert.deepEqual(messages, []);
-			assert.deepEqual(page.errors, []);
-			return;
 		}
 		if (mode === "draft") {
 			feed(talking, 25);
