@@ -1,8 +1,10 @@
 import { Composer, IconButton } from "@earendil-works/elanor-react";
-import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { defineFacet, type SessionId } from "@earendil-works/pi-roam/v1";
+import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { Components, componentOf, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
+import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CommandMicrophone, type VoiceDestination } from "./contract.web.ts";
 import { listen } from "./microphone.ts";
 import { Speech } from "./own.ts";
@@ -16,22 +18,47 @@ export default defineFacet((_host, self) => {
 function VoiceControl({ where }: ComposerButtonProps) {
 	const me = useMe();
 	if (me?.kind !== "person" || !me.owner) return null;
-	return <Dictation key={where.conversation ?? where.workspace} />;
+	return <Dictation key={where.conversation ?? where.workspace} where={where} />;
 }
 function Commands(destination: VoiceDestination) {
 	const me = useMe();
-	return me?.kind === "person" && me.owner ? <Microphone destination={destination} composer={undefined} /> : null;
+	return me?.kind === "person" && me.owner ? (
+		<Microphone destination={destination} composer={undefined} where={undefined} />
+	) : null;
 }
-function Dictation() {
+function Dictation({ where }: { where: MentionWhere }) {
 	const composer = Composer.useActions();
-	return <Microphone destination={undefined} composer={composer} />;
+	return <Microphone destination={undefined} composer={composer} where={where} />;
+}
+let resumeIn: { session: SessionId; expires: number } | undefined;
+function ResumeVoice({
+	session,
+	conversation,
+	start,
+}: {
+	session: SessionId;
+	conversation: MentionWhere["conversation"];
+	start: () => Promise<void>;
+}) {
+	const main = useMainConversation(session);
+	useEffect(() => {
+		if (main.kind !== "ready" || main.main !== conversation) return;
+		const resume = setTimeout(() => {
+			if (resumeIn?.session !== session || resumeIn.expires < Date.now()) return;
+			void start();
+		}, 0);
+		return () => clearTimeout(resume);
+	}, [main, conversation, session, start]);
+	return null;
 }
 let active: AbortController | undefined;
 function Microphone({
 	destination,
 	composer,
+	where,
 }: {
 	destination: VoiceDestination | undefined;
+	where: MentionWhere | undefined;
 	composer: ReturnType<typeof Composer.useActions> | undefined;
 }) {
 	const hold = useHeld(Speech, {}, [] as const);
@@ -74,6 +101,7 @@ function Microphone({
 	}
 	async function start() {
 		if (hold.kind !== "ready") return;
+		resumeIn = undefined;
 		const speech = hold.held.plain;
 		active?.abort();
 		const controller = new AbortController();
@@ -106,6 +134,8 @@ function Microphone({
 			else setError(message);
 		}
 		let preview = "";
+		let opening = false;
+		let keepListening = true;
 		let queued = 0;
 		let partial: { bytes: number; text: string } | undefined;
 		const levels = [0, 0, 0, 0, 0];
@@ -123,7 +153,7 @@ function Microphone({
 			queued++;
 			pending = pending
 				.then(async () => {
-					if (signal.aborted) return;
+					if (signal.aborted || opening) return;
 					let phrase = "";
 					if (partial?.bytes === pcm.length) phrase = partial.text;
 					else if (pcm.length) {
@@ -147,7 +177,22 @@ function Microphone({
 					preview = text;
 					if (kind !== "final" || !text) return;
 					checkDestination(text);
-					composer.submit();
+					if (where?.session === undefined && keepListening) {
+						const handover = new window.EventTarget();
+						opening = true;
+						handover.addEventListener(
+							"session",
+							(event) => {
+								if (!keepListening || document.hidden || !button.current?.getClientRects().length) return;
+								resumeIn = { session: (event as CustomEvent<SessionId>).detail, expires: Date.now() + 5000 };
+								controller.abort();
+							},
+							{ signal, once: true },
+						);
+						const timeout = setTimeout(() => fail("Session did not open · voice stopped"), 15000);
+						signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
+						composer.submit(new CustomEvent("pi:composer-handover", { detail: handover }));
+					} else composer.submit();
 					preview = "";
 				})
 				.catch((reason) => fail(reason.message))
@@ -166,6 +211,7 @@ function Microphone({
 			if (!finish || signal.aborted) return;
 			if (destination) return;
 			setStop(() => () => {
+				keepListening = false;
 				setFinishing(true);
 				finish();
 				void pending.then(() => controller.abort());
@@ -222,6 +268,9 @@ function Microphone({
 		);
 	return (
 		<>
+			{hold.kind === "ready" && where?.session && resumeIn?.session === where.session && (
+				<ResumeVoice session={where.session} conversation={where.conversation} start={start} />
+			)}
 			{error && (
 				<span role="alert" className={styles.error}>
 					{error}

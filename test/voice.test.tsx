@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { allow, constant, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { allow, constant, BACKGROUND_CONTEXT as context, PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
@@ -28,16 +28,24 @@ it("ignores idle silence, keeps long speech together and flushes manual stop onc
 });
 
 const session = ids.session("session");
-it("sends voice messages from the new session screen", () => testVoiceMessages({ workspace: session }));
+it("keeps listening only in the session created by the first voice message", () =>
+	testVoiceMessages({ workspace: PI_WORKSPACE }));
 it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 
 async function testVoiceMessages(where: MentionWhere) {
 	const messages: unknown[] = [];
 	let transcription = 0;
+	const fresh = where.session === undefined;
 	const page = await pageStandIns(
 		{
 			as: { person: ids.person("owner"), name: "Owner", owner: true },
+			tree: {
+				workspace: PI_WORKSPACE,
+				kind: ids.kind("pi.pi"),
+				name: "Pi",
+				children: [{ workspace: session, kind: ids.kind("pi.sessions.session"), name: "New session" }],
+			},
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
 			facets: [{ name: "km.voice", facet: voice }],
 			serve: [
@@ -53,17 +61,23 @@ async function testVoiceMessages(where: MentionWhere) {
 		context,
 	);
 	try {
-		page.render(
-			<Composer
-				draft={crypto.randomUUID()}
-				send={async (parts) => {
-					messages.push(parts);
-				}}
-				where={where}
-			/>,
-		);
-		const button = await page.screen.findByRole("button", { name: /Start listening/ });
-		Object.defineProperty(button, "getClientRects", { value: () => [{}] });
+		function show(target: MentionWhere) {
+			page.render(
+				<Composer
+					key={target.workspace}
+					draft={target.workspace}
+					send={async (parts, _how, _context, handOver) => {
+						messages.push(parts);
+						if (!target.session) handOver?.(session);
+					}}
+					where={target}
+				/>,
+			);
+		}
+		show(where);
+		let button = await page.screen.findByRole("button", { name: /Start listening/ });
+		const prototype = Object.getPrototypeOf(button) as HTMLButtonElement;
+		Object.defineProperty(prototype, "getClientRects", { value: () => [{}], configurable: true });
 		let stopped = false;
 		const processor = { onaudioprocess: undefined as undefined | ((event: unknown) => void), connect() {} };
 		class AudioInput {
@@ -111,6 +125,17 @@ async function testVoiceMessages(where: MentionWhere) {
 			assert.equal(messages.length, phrase - 1);
 			feed(quiet, 1);
 			await waitFor(() => assert.equal(messages.length, phrase));
+			if (fresh && phrase === 1) {
+				const unrelated = ids.session("unrelated");
+				show({ workspace: unrelated, session: unrelated, conversation: ids.conversation("1") });
+				const unrelatedMic = await page.screen.findByRole("button", { name: /Start listening/ });
+				await waitFor(() => assert.ok(!unrelatedMic.hasAttribute("disabled")));
+				assert.equal(unrelatedMic.getAttribute("aria-pressed"), "false");
+				processor.onaudioprocess = undefined;
+				show({ workspace: session, session, conversation: ids.conversation("1") });
+				button = await page.screen.findByRole("button", { name: /Stop listening/ });
+				await waitFor(() => assert.ok(processor.onaudioprocess));
+			}
 			assert.equal(button.getAttribute("aria-pressed"), "true");
 		}
 		feed(talking, 20);
