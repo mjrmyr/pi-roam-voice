@@ -38,6 +38,21 @@ Dictation uses English without auto-detecting the language. Whisper is tuned to 
 
 To try a different Whisper model, set `PI_VOICE_WHISPER_MODEL` in the Pi Roam server environment to the model's absolute path and restart the server. For English dictation, try `ggml-small.en.bin` and compare transcription accuracy and latency against the default model on the same phrases.
 
+## Compare recognizers locally
+
+The benchmark replays the **same mic recording** through the current frame detector + Whisper and through Silero VAD + NVIDIA Parakeet TDT 0.6B v3 INT8, using sherpa-onnx on the CPU. It does not change the active plugin, upload audio, send chat messages or install any speech-synthesis models. Silero is MIT-licensed; [Parakeet's weights](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) are CC BY 4.0, exported to ONNX by sherpa-onnx.
+
+```sh
+npm ci
+node scripts/setup-whisper.mjs --check
+node scripts/compare-recognizers.mjs --setup
+node scripts/compare-recognizers.mjs speech.wav short-replies.wav noise.wav
+```
+
+Setup fetches about 489 MB into the local cache; allow about 1 GB of temporary space for unpacking. Set `PI_VOICE_BENCH_MODELS` to use a different model cache. Inputs are 16 kHz mono PCM WAV clips of at most 30 seconds; convert if needed with `ffmpeg -i recording.m4a -ar 16000 -ac 1 -c:a pcm_s16le speech.wav`.
+
+Use clips with ordinary speech, short words with two-second gaps, and separate noise-only clips. Compare the transcripts and count false endpoints, false messages (nonempty text on noise), and dropped words. The output shows endpoint offsets on the recording timeline and measured decode time separately. Both detectors use a two-second pause. This is a replay, not live send latency: it excludes the browser, message delivery and preview reuse, and reports Parakeet's one-time model load separately from decoding. Test on your mic before choosing a default.
+
 ## Development
 
 Use Node 26.15.1 or later. The test harness uses Pi Roam 1.11 and applies its composer handover and transcript patches to the local dependency before tests.

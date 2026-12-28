@@ -1,20 +1,10 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-	chmodSync,
-	copyFileSync,
-	createReadStream,
-	linkSync,
-	lstatSync,
-	mkdirSync,
-	mkdtempSync,
-	rmSync,
-} from "node:fs";
+import { chmodSync, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { sampleRate } from "../speech.ts";
 import { transcribeWithWhisper, whisperPaths } from "../whisper.ts";
+import { download, run } from "./download.mjs";
 
 // Pin both downloads; fail closed if either one changes.
 const source = {
@@ -25,31 +15,6 @@ const base = {
 	url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
 	sha256: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
 };
-
-function run(file, args) {
-	execFileSync(file, args, { stdio: ["ignore", "inherit", "inherit"] });
-}
-
-async function download({ url, sha256 }, path) {
-	run("curl", [
-		"--fail",
-		"--location",
-		"--proto",
-		"=https",
-		"--proto-redir",
-		"=https",
-		"--retry",
-		"2",
-		"--connect-timeout",
-		"15",
-		"--output",
-		path,
-		url,
-	]);
-	const hash = createHash("sha256");
-	for await (const chunk of createReadStream(path)) hash.update(chunk);
-	if (hash.digest("hex") !== sha256) throw new Error("Download checksum did not match; nothing from it was installed");
-}
 
 // Stage on the destination filesystem. A hard link publishes the complete file
 // without replacing anything another process might have installed in the meantime.
