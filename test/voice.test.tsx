@@ -10,12 +10,29 @@ import { waitFor } from "@testing-library/dom";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
 import { LocalSpeech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
+import { nativePackageDir, recognizerEnv } from "../runtime-paths.ts";
+import { checkFailure } from "../setup-diagnostics.ts";
 import { frameSize, sampleRate } from "../speech.ts";
 import { cleanTranscript } from "../transcript.ts";
 import voice from "../web.tsx";
 
 const talking = new Float32Array(frameSize).fill(0.1);
 const quiet = new Float32Array(frameSize);
+
+it("reports useful native setup errors instead of a command line", () => {
+	assert.match(
+		checkFailure({ stderr: "Error: dlopen: Library not loaded: @rpath/libonnxruntime.dylib", status: 1 }),
+		/library could not be loaded/,
+	);
+	assert.match(
+		checkFailure({ stderr: "Reason: code signature not valid for use in process", status: 1 }),
+		/blocked.*signature/,
+	);
+	assert.match(checkFailure({ signal: "SIGABRT" }), /SIGABRT/);
+	const root = "/mock/runtime with spaces";
+	assert.equal(recognizerEnv(root, "darwin", {}).DYLD_LIBRARY_PATH, nativePackageDir(root));
+	assert.deepEqual(recognizerEnv(root, "linux", {}), {});
+});
 
 it("batches live microphone audio in order and flushes the trailing frames on stop", async () => {
 	const controller = new AbortController();

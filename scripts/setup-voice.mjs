@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { platformPackage, runtimeReady, runtimeSupported } from "../runtime-paths.ts";
+import { platformPackage, recognizerEnv, runtimeReady, runtimeSupported } from "../runtime-paths.ts";
+import { checkFailure } from "../setup-diagnostics.ts";
 import { download, run } from "./download.mjs";
 
 const parakeet = {
@@ -25,11 +26,22 @@ const hashes = {
 		"s4NckU2HXB+cdWVELMnSGcTEzPUXB4lHGipESIuCWnUdsLWE68YmGuxczykgaWqci5uHFp2Szd19YRcjsSAv4Q==",
 };
 
-function check(root) {
-	execFileSync(process.execPath, [fileURLToPath(new URL("./silero-parakeet.mjs", import.meta.url)), root, "--check"], {
-		stdio: "inherit",
-		timeout: 45000,
-	});
+function check(root, nativeOnly = false) {
+	const result = spawnSync(
+		process.execPath,
+		[
+			fileURLToPath(new URL("./silero-parakeet.mjs", import.meta.url)),
+			root,
+			nativeOnly ? "--check-native" : "--check",
+		],
+		{ encoding: "utf8", env: recognizerEnv(root), timeout: 45000 },
+	);
+	if (result.status !== 0 || result.error) {
+		const phase = nativeOnly ? "Loading the local speech engine" : "Checking Silero and Parakeet";
+		const detail = [result.error?.message, result.stderr?.trim()].filter(Boolean).join("\n");
+		if (detail) console.error(`Voice setup details (${process.platform}/${process.arch}):\n${detail}`);
+		throw new Error(`${phase}: ${checkFailure(result)}`);
+	}
 }
 
 async function setup(root) {
@@ -51,6 +63,7 @@ async function setup(root) {
 			mkdirSync(dir, { recursive: true });
 			run("tar", ["-xzf", archive, "--strip-components=1", "-C", dir]);
 		}
+		check(unpacked, true);
 		const archive = join(stage, "parakeet.tar.bz2");
 		await download(parakeet, archive);
 		await download(silero, join(models, "silero_vad.onnx"));

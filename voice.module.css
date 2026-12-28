@@ -12,6 +12,7 @@
 .error {
 	font-size: 12px;
 	max-width: 16em;
+	overflow-wrap: anywhere;
 }
 .wave {
 	display: flex;

@@ -1,6 +1,6 @@
 // Local CPU inference worker. No audio or transcripts are written to disk.
 import { frameSize, sampleRate } from "../speech.ts";
-import { decodeSpeech, loadModels } from "./models.mjs";
+import { decodeSpeech, loadModels, loadSherpa } from "./models.mjs";
 
 let engine;
 let active;
@@ -72,6 +72,11 @@ function processAudio({ id, command, pcm }) {
 		clear();
 	} else touch();
 	return texts;
+}
+
+if (process.argv[3] === "--check-native") {
+	loadSherpa(process.argv[2]);
+	process.exit(0);
 }
 
 if (process.argv[3] === "--check") {

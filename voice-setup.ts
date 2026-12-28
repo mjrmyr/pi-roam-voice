@@ -53,6 +53,8 @@ export class VoiceSetup {
 				this.child = undefined;
 				if (this.removed) return;
 				if (error || !this.root()) {
+					const details = stderr.match(/^Voice setup details[\s\S]*$/m)?.[0];
+					if (details) console.error(`[mjrmyr.pi-roam-voice] ${details.slice(0, 4000)}`);
 					const reason = stderr.match(/^Voice setup: (.+)/m)?.[1];
 					this.error = reason
 						? `Voice setup failed: ${reason.slice(0, 250)}`

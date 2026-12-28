@@ -1,4 +1,5 @@
 import { type ChildProcess, fork } from "node:child_process";
+import { recognizerEnv } from "./runtime-paths.ts";
 
 type Audio = { id: string; command: "begin" | "push" | "finish" | "cancel"; pcm: Uint8Array };
 type Reply = { serial: number; texts?: string[]; error?: string };
@@ -28,6 +29,7 @@ export class Recognizer {
 	private start() {
 		const child = fork(this.entry, [this.root], {
 			execArgv: [],
+			env: recognizerEnv(this.root),
 			stdio: ["ignore", "ignore", "inherit", "ipc"],
 			serialization: "advanced",
 		});

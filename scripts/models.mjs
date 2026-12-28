@@ -1,10 +1,18 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { nativePackageDir } from "../runtime-paths.ts";
 import { frameSize, sampleRate } from "../speech.ts";
 import { cleanTranscript } from "../transcript.ts";
 
+export function loadSherpa(root) {
+	const require = createRequire(import.meta.url);
+	// The wrapper tries several paths and hides the original dlopen error.
+	require(join(nativePackageDir(root), "sherpa-onnx.node"));
+	return require(join(root, "node_modules", "sherpa-onnx-node"));
+}
+
 export function loadModels(root) {
-	const sherpa = createRequire(import.meta.url)(join(root, "node_modules", "sherpa-onnx-node"));
+	const sherpa = loadSherpa(root);
 	const file = (name) => join(root, "models", name);
 	const recognizer = new sherpa.OfflineRecognizer({
 		featConfig: { sampleRate, featureDim: 80 },
