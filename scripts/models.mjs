@@ -1,11 +1,11 @@
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import sherpa from "sherpa-onnx-node";
 import { frameSize, sampleRate } from "../speech.ts";
-import { cleanWhisperTranscript } from "../whisper.ts";
+import { cleanTranscript } from "../transcript.ts";
 
-export function loadCandidate(models) {
-	const file = (name) => join(models, name);
-	const start = performance.now();
+export function loadModels(root) {
+	const sherpa = createRequire(import.meta.url)(join(root, "node_modules", "sherpa-onnx-node"));
+	const file = (name) => join(root, "models", name);
 	const recognizer = new sherpa.OfflineRecognizer({
 		featConfig: { sampleRate, featureDim: 80 },
 		modelConfig: {
@@ -36,12 +36,12 @@ export function loadCandidate(models) {
 		},
 		25,
 	);
-	return { recognizer, vad, loadMs: Math.round(performance.now() - start) };
+	return { recognizer, vad };
 }
 
-export function decodeCandidate(recognizer, samples) {
+export function decodeSpeech(recognizer, samples) {
 	const stream = recognizer.createStream();
 	stream.acceptWaveform({ sampleRate, samples });
 	recognizer.decode(stream);
-	return cleanWhisperTranscript(recognizer.getResult(stream).text);
+	return cleanTranscript(recognizer.getResult(stream).text);
 }

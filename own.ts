@@ -1,20 +1,20 @@
 import { arr, bytes, lit, method, obj, Server, str, union } from "@earendil-works/pi-roam/v1";
-import { batchBytes } from "./candidate-client.ts";
+import { batchBytes } from "./audio-client.ts";
 import { voicePlugin } from "./plugin.ts";
-export const Speech = voicePlugin.remote("speech", {
-	version: 3,
-	params: {},
-	hostAddress: () => Server(),
-	admission: obj({}),
-	methods: { transcribe: method(obj({ pcm: bytes({ max: 480000 }) }), str()) },
+
+const status = obj({
+	phase: union([lit("ready"), lit("needed"), lit("installing"), lit("failed"), lit("unsupported")]),
+	message: str(),
 });
 
-export const CandidateSpeech = voicePlugin.remote("candidate-speech", {
+export const LocalSpeech = voicePlugin.remote("local-speech", {
 	version: 1,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
 	methods: {
+		status: method(obj({}), status),
+		setup: method(obj({}), status),
 		audio: method(
 			obj({
 				id: str({ max: 64 }),

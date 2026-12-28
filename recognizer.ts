@@ -3,17 +3,17 @@ import { type ChildProcess, fork } from "node:child_process";
 type Audio = { id: string; command: "begin" | "push" | "finish" | "cancel"; pcm: Uint8Array };
 type Reply = { serial: number; texts?: string[]; error?: string };
 
-export class CandidateRunner {
+export class Recognizer {
 	private child?: ChildProcess;
 	private idle?: ReturnType<typeof setTimeout>;
 	private serial = 0;
 	private waiting = new Map<number, (error?: Error, texts?: string[]) => void>();
 	private readonly entry: string;
-	private readonly models: string;
+	private readonly root: string;
 
-	constructor(entry: string, models: string) {
+	constructor(entry: string, root: string) {
 		this.entry = entry;
-		this.models = models;
+		this.root = root;
 	}
 
 	stop(error = new Error("Local speech worker stopped")) {
@@ -26,7 +26,7 @@ export class CandidateRunner {
 	}
 
 	private start() {
-		const child = fork(this.entry, [this.models], {
+		const child = fork(this.entry, [this.root], {
 			execArgv: [],
 			stdio: ["ignore", "ignore", "inherit", "ipc"],
 			serialization: "advanced",

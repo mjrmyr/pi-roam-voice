@@ -6,12 +6,11 @@ import { type ConversationView, type LiveState, useAction, useHeld, useMe } from
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { candidateCapture } from "./candidate-client.ts";
-import { useCandidate } from "./candidate-config.ts";
+import { voiceCapture } from "./audio-client.ts";
 import { listen } from "./microphone.ts";
-import { CandidateSpeech, Speech } from "./own.ts";
-import type { SpeechUpdate } from "./speech.ts";
+import { LocalSpeech } from "./own.ts";
 import styles from "./voice.module.css";
+import type { SetupState } from "./voice-setup.ts";
 
 export default defineFacet((_host, self) => {
 	composerPart(self, { slot: "controls", part: "mjrmyr.voice.microphone", component: VoiceControl });
@@ -45,11 +44,40 @@ function ResumeVoice({
 let active: AbortController | undefined;
 function Dictation({ where }: { where: MentionWhere }) {
 	const composer = Composer.useActions();
-	const hold = useHeld(Speech, {}, [] as const);
-	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
-	const candidateHold = useHeld(CandidateSpeech, useCandidate ? {} : undefined, [] as const);
-	const candidate = candidateHold.kind === "ready" ? candidateHold.held : undefined;
-	const candidateAction = useAction(candidate);
+	const hold = useHeld(LocalSpeech, {}, [] as const);
+	const speech = hold.kind === "ready" ? hold.held : undefined;
+	const { overlap: callSpeech } = useAction(speech);
+	const [setup, setSetup] = useState<SetupState>();
+	const [confirmSetup, setConfirmSetup] = useState(false);
+	const installing = setup?.phase === "installing";
+	useEffect(() => {
+		if (!speech) return;
+		let disposed = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		async function refresh() {
+			if (!speech) return;
+			const result = await callSpeech((ctx) => speech.plain.status({}, ctx));
+			if (disposed) return;
+			if (result.kind === "done") {
+				setSetup(result.value);
+				if (result.value.phase === "installing") timer = setTimeout(refresh, 1000);
+			} else setSetup({ phase: "failed", message: "Could not check local voice setup" });
+		}
+		if (installing) timer = setTimeout(refresh, 1000);
+		else void refresh();
+		return () => {
+			disposed = true;
+			clearTimeout(timer);
+		};
+	}, [speech, callSpeech, installing]);
+	async function installVoice() {
+		if (!speech || installing) return;
+		setConfirmSetup(false);
+		setSetup({ phase: "installing", message: "Downloading and checking voice models…" });
+		const result = await callSpeech((ctx) => speech.plain.setup({}, ctx));
+		if (result.kind === "done") setSetup(result.value);
+		else setSetup({ phase: "failed", message: "Could not start local voice setup" });
+	}
 	const target =
 		where.session !== undefined && where.conversation !== undefined
 			? { session: where.session, conversation: where.conversation }
@@ -107,9 +135,8 @@ function Dictation({ where }: { where: MentionWhere }) {
 			.finally(() => setInterrupting(false));
 	}
 	async function start() {
-		if (hold.kind !== "ready" || (useCandidate && !candidate)) return;
+		if (!speech || setup?.phase !== "ready") return;
 		resumeIn = undefined;
-		const speech = hold.held.plain;
 		const insertIntoDraft = composer.getValue().length > 0;
 		active?.abort();
 		const controller = new AbortController();
@@ -127,17 +154,13 @@ function Dictation({ where }: { where: MentionWhere }) {
 		setDictatingDraft(insertIntoDraft);
 		setStop(() => () => controller.abort());
 		let pending = Promise.resolve();
-		let parts: string[] = [];
 		function fail(message: string) {
 			if (signal.aborted) return;
 			controller.abort();
 			setError(message);
 		}
-		let preview = "";
 		let opening = false;
 		let keepListening = true;
-		let queued = 0;
-		let partial: { bytes: number; text: string } | undefined;
 		const levels = [0, 0, 0, 0, 0];
 		function level(volume: number) {
 			levels.shift();
@@ -148,37 +171,19 @@ function Dictation({ where }: { where: MentionWhere }) {
 				bar.style.height = `${3 + 15 * levels[index]}px`;
 			}
 		}
-		const emit = (pcm: Uint8Array, kind: Parameters<SpeechUpdate>[1], recognized?: string) => {
-			if (kind === "preview" && (queued || insertIntoDraft)) return;
-			queued++;
+		function emit(text: string) {
+			if (!text.trim()) return;
 			pending = pending
 				.then(async () => {
 					if (signal.aborted || opening) return;
-					let phrase = "";
-					if (recognized !== undefined) phrase = recognized;
-					else if (partial?.bytes === pcm.length) phrase = partial.text;
-					else if (pcm.length) {
-						const result = await action.overlap((ctx) => speech.transcribe({ pcm }, ctx));
-						if (signal.aborted) return;
-						if (result.kind !== "done") throw new Error("Pi received audio, but could not transcribe it");
-						phrase = result.value;
-					}
-					partial = kind === "preview" ? { bytes: pcm.length, text: phrase } : undefined;
-					const text = [...parts, phrase].join(" ").trim();
-					if (kind === "segment" && phrase) parts.push(phrase);
-					if (kind === "final") parts = [];
-					if (!text && kind !== "final") return;
 					checkComposerVisible();
 					if (insertIntoDraft) {
-						if (kind === "final" && text && !composer.insert(text, { at: "caret", space: true }))
+						if (!composer.insert(text, { at: "caret", space: true }))
 							throw new Error("Could not insert dictation into the draft");
 						return;
 					}
-					checkAutoSendDraft(preview);
-					if (text !== preview && !composer.insert(text, { at: { start: 0, end: preview.length } }))
-						throw new Error("Check your draft");
-					preview = text;
-					if (kind !== "final" || !text) return;
+					checkAutoSendDraft("");
+					if (!composer.insert(text, { at: { start: 0, end: 0 } })) throw new Error("Check your draft");
 					checkAutoSendDraft(text);
 					if (where.session === undefined && keepListening) {
 						const handover = new window.EventTarget();
@@ -200,13 +205,9 @@ function Dictation({ where }: { where: MentionWhere }) {
 						if (interrupted) await interrupted;
 						else composer.submit();
 					}
-					preview = "";
 				})
-				.catch((reason) => fail(reason.message))
-				.finally(() => {
-					queued--;
-				});
-		};
+				.catch((reason) => fail(reason.message));
+		}
 		try {
 			checkComposerVisible();
 		} catch (reason) {
@@ -214,24 +215,19 @@ function Dictation({ where }: { where: MentionWhere }) {
 			return;
 		}
 		try {
-			const id = candidate ? uuidv7() : undefined;
-			const capture =
-				candidate && id
-					? candidateCapture(
-							signal,
-							async (command, pcm) => {
-								const result = await candidateAction.overlap((ctx) =>
-									candidate.plain.audio({ id, command, pcm }, ctx),
-								);
-								if (result.kind === "failed") throw new Error(result.error);
-								if (result.kind !== "done") throw new Error("Local speech recognition stopped");
-								return result.value;
-							},
-							(text) => emit(new Uint8Array(), "final", text),
-							fail,
-						)
-					: undefined;
-			const finish = await listen(signal, emit, level, fail, () => setStarting(false), capture);
+			const id = uuidv7();
+			const capture = voiceCapture(
+				signal,
+				async (command, pcm) => {
+					const result = await callSpeech((ctx) => speech.plain.audio({ id, command, pcm }, ctx));
+					if (result.kind === "failed") throw new Error(result.error);
+					if (result.kind !== "done") throw new Error("Local speech recognition stopped");
+					return result.value;
+				},
+				emit,
+				fail,
+			);
+			const finish = await listen(signal, capture, level, fail, () => setStarting(false));
 			if (!finish || signal.aborted) return;
 			function stopWhenHidden() {
 				if (document.hidden) fail("Voice stopped because Pi went into the background");
@@ -253,7 +249,11 @@ function Dictation({ where }: { where: MentionWhere }) {
 			fail("Check microphone access");
 		}
 	}
+	const needsSetup = setup?.phase === "needed" || setup?.phase === "failed";
 	let title = "Start listening · auto-send only when the input starts empty";
+	if (needsSetup) title = "Set up local voice";
+	else if (installing) title = "Installing local voice";
+	else if (setup?.phase !== "ready") title = "Local voice unavailable";
 	if (starting) title = "Cancel microphone startup";
 	else if (stop) title = dictatingDraft ? "Stop dictating into draft" : "Stop listening and send";
 	const icon =
@@ -282,8 +282,25 @@ function Dictation({ where }: { where: MentionWhere }) {
 		);
 	return (
 		<>
-			{hold.kind === "ready" && where.session && resumeIn?.session === where.session && (
+			{setup?.phase === "ready" && where.session && resumeIn?.session === where.session && (
 				<ResumeVoice session={where.session} conversation={where.conversation} start={start} />
+			)}
+			{needsSetup && confirmSetup && (
+				<div className={styles.setup}>
+					<span>Download about 500 MB once to run Silero + Parakeet on this Pi.</span>
+					<button type="button" onClick={installVoice}>
+						Install voice models
+					</button>
+					<button type="button" onClick={() => setConfirmSetup(false)}>
+						Cancel
+					</button>
+				</div>
+			)}
+			{installing && <output className={styles.status}>{setup.message}</output>}
+			{(setup?.phase === "failed" || setup?.phase === "unsupported") && (
+				<span role="alert" className={styles.error}>
+					{setup.message}
+				</span>
 			)}
 			{interrupting && <output className={styles.status}>Interrupting Pi…</output>}
 			{error && (
@@ -298,9 +315,15 @@ function Dictation({ where }: { where: MentionWhere }) {
 				hierarchy="tertiary"
 				aria-pressed={!!stop}
 				aria-label={title}
-				title={useCandidate ? `${title} · Silero + Parakeet` : title}
-				disabled={finishing || hold.kind !== "ready" || (useCandidate && !candidate)}
-				onClick={starting ? () => current.current?.abort() : (stop ?? start)}
+				title={title}
+				disabled={finishing || !speech || (!needsSetup && setup?.phase !== "ready")}
+				onClick={
+					needsSetup
+						? () => setConfirmSetup((open) => !open)
+						: starting
+							? () => current.current?.abort()
+							: (stop ?? start)
+				}
 			>
 				{icon}
 			</IconButton>

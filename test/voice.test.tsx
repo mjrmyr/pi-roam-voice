@@ -7,21 +7,21 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
-import { batchBytes, candidateCapture } from "../candidate-client.ts";
-import { Speech } from "../own.ts";
+import { batchBytes, voiceCapture } from "../audio-client.ts";
+import { LocalSpeech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
-import { frameSize, SpeechDetector, sampleRate } from "../speech.ts";
+import { frameSize, sampleRate } from "../speech.ts";
+import { cleanTranscript } from "../transcript.ts";
 import voice from "../web.tsx";
-import { cleanWhisperTranscript, whisperWav } from "../whisper.ts";
 
 const talking = new Float32Array(frameSize).fill(0.1);
 const quiet = new Float32Array(frameSize);
 
-it("batches live candidate audio in order and flushes the trailing frames on stop", async () => {
+it("batches live microphone audio in order and flushes the trailing frames on stop", async () => {
 	const controller = new AbortController();
 	const calls: [string, number][] = [];
 	const text: string[] = [];
-	const capture = candidateCapture(
+	const capture = voiceCapture(
 		controller.signal,
 		async (command, pcm) => {
 			calls.push([command, pcm.length]);
@@ -43,55 +43,6 @@ it("batches live candidate audio in order and flushes the trailing frames on sto
 	assert.deepEqual(calls.at(-1), ["cancel", 0]);
 });
 
-it("ignores idle silence, keeps long speech together and flushes manual stop once", () => {
-	const finals: boolean[] = [];
-	const detector = new SpeechDetector((pcm, final) => {
-		assert.ok(pcm.length <= 480000);
-		if (final !== "preview") finals.push(final === "final");
-	});
-	for (let index = 0; index < 100; index++) detector.append(quiet);
-	assert.deepEqual(finals, []);
-	for (let index = 0; index < 500; index++) detector.append(talking);
-	assert.deepEqual(finals, [false]);
-	detector.finish();
-	detector.finish();
-	assert.deepEqual(finals, [false, true]);
-});
-
-it("does not transcribe low background noise or isolated bumps", () => {
-	const updates: string[] = [];
-	const detector = new SpeechDetector((_pcm, kind) => updates.push(kind));
-	const background = new Float32Array(frameSize).fill(0.008);
-	for (let frame = 0; frame < 100; frame++) detector.append(background);
-	for (let frame = 0; frame < 500; frame++) detector.append(frame % 10 < 2 ? talking : background);
-	for (let frame = 0; frame < 63; frame++) detector.append(background);
-	detector.finish();
-	assert.deepEqual(updates, []);
-});
-
-it("ignores a loud burst shorter than a quarter second, even on manual stop", () => {
-	const updates: string[] = [];
-	const detector = new SpeechDetector((_pcm, kind) => updates.push(kind));
-	for (let frame = 0; frame < 7; frame++) detector.append(talking);
-	for (let frame = 0; frame < 63; frame++) detector.append(quiet);
-	for (let frame = 0; frame < 7; frame++) detector.append(talking);
-	detector.finish();
-	assert.deepEqual(updates, []);
-});
-
-it("recognizes short, soft speech and still waits two seconds before sending", () => {
-	const updates: string[] = [];
-	const detector = new SpeechDetector((_pcm, kind) => updates.push(kind));
-	const softSpeech = new Float32Array(frameSize).fill(0.018);
-	const background = new Float32Array(frameSize).fill(0.008);
-	for (let frame = 0; frame < 100; frame++) detector.append(background);
-	for (let frame = 0; frame < 8; frame++) detector.append(softSpeech);
-	for (let frame = 0; frame < 62; frame++) detector.append(background);
-	assert.deepEqual(updates, ["preview"]);
-	detector.append(background);
-	assert.deepEqual(updates, ["preview", "final"]);
-});
-
 it("converts device-rate audio to continuous 16 kHz frames across input buffers", () => {
 	for (const inputRate of [44100, 48000]) {
 		const recorded: number[] = [];
@@ -108,22 +59,7 @@ it("converts device-rate audio to continuous 16 kHz frames across input buffers"
 	}
 });
 
-it("wraps 16 kHz mono PCM as a WAV without changing its samples", () => {
-	const pcm = Uint8Array.of(0x01, 0x02, 0x03, 0x04);
-	const wav = whisperWav(pcm);
-	assert.equal(wav.toString("ascii", 0, 4), "RIFF");
-	assert.equal(wav.readUInt32LE(4), wav.length - 8);
-	assert.equal(wav.toString("ascii", 8, 16), "WAVEfmt ");
-	assert.equal(wav.readUInt16LE(20), 1);
-	assert.equal(wav.readUInt16LE(22), 1);
-	assert.equal(wav.readUInt32LE(24), 16000);
-	assert.equal(wav.readUInt16LE(34), 16);
-	assert.equal(wav.readUInt32LE(40), pcm.length);
-	assert.deepEqual(wav.subarray(44), Buffer.from(pcm));
-	assert.throws(() => whisperWav(Uint8Array.of(1)), /Expected 16-bit mono audio/);
-});
-
-it("filters known Whisper noise markers and standalone fillers without dropping dictated words", () => {
+it("filters known noise markers and standalone fillers without dropping dictated words", () => {
 	for (const noise of [
 		"[BLANK_AUDIO]",
 		"(coughing)\n[Silence]",
@@ -134,19 +70,13 @@ it("filters known Whisper noise markers and standalone fillers without dropping 
 		"*snoring*",
 		"(air whooshing)",
 	])
-		assert.equal(cleanWhisperTranscript(noise), "");
+		assert.equal(cleanTranscript(noise), "");
+	assert.equal(cleanTranscript("  Please [BLANK_AUDIO]\n continue (coughs) today.  "), "Please continue today.");
 	assert.equal(
-		cleanWhisperTranscript("  Please [BLANK_AUDIO]\n continue (coughs) today.  "),
-		"Please continue today.",
-	);
-	assert.equal(
-		cleanWhisperTranscript("Mm-hmm, send yes. Keep [draft] (for tomorrow)."),
+		cleanTranscript("Mm-hmm, send yes. Keep [draft] (for tomorrow)."),
 		"Mm-hmm, send yes. Keep [draft] (for tomorrow).",
 	);
-	assert.equal(
-		cleanWhisperTranscript("Yes. I heard a bell. Keep *this* word."),
-		"Yes. I heard a bell. Keep *this* word.",
-	);
+	assert.equal(cleanTranscript("Yes. I heard a bell. Keep *this* word."), "Yes. I heard a bell. Keep *this* word.");
 });
 
 const session = ids.session("session");
@@ -173,15 +103,23 @@ it("shows when a browser grants permission but delivers no audio", () =>
 it("loads the worklet during the permission prompt and stops when backgrounded", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "permission"));
 
-it("clears a stale preview without sending when the final transcript is only filler", () =>
+it("does not write or send filler", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "filler"));
+
+it("requires confirmation for the one-time voice setup and does not start the mic", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "setup"));
 
 async function testVoiceMessages(
 	where: MentionWhere,
-	mode: "send" | "draft" | "filler" | "no-audio" | "permission" | "phone" | "interrupt" | "refused" = "send",
+	mode: "send" | "draft" | "filler" | "no-audio" | "permission" | "phone" | "interrupt" | "refused" | "setup" = "send",
 ) {
 	const messages: unknown[] = [];
 	let transcription = 0;
+	let setupCalls = 0;
+	let setupPolls = 0;
+	let audioCalls = 0;
+	let quietFrames = 0;
+	let voiced = false;
 	const interrupt = mode === "interrupt" || mode === "refused";
 	const calls: string[] = [];
 	const { promise: stopping, resolve: stoppedRun } = Promise.withResolvers<void>();
@@ -239,13 +177,47 @@ async function testVoiceMessages(
 				{
 					serve(host) {
 						host.serve(
-							Speech,
+							LocalSpeech,
 							() => ({
-								transcribe: async () => {
-									transcription++;
-									return mode === "filler" && transcription > 1
-										? cleanWhisperTranscript("[BLANK_AUDIO] Mm-hmm.")
-										: `Phrase ${transcription}`;
+								status: async () => ({
+									phase:
+										mode !== "setup"
+											? "ready"
+											: !setupCalls
+												? "needed"
+												: setupPolls++ > 0
+													? "ready"
+													: "installing",
+									message: "",
+								}),
+								setup: async () => {
+									setupCalls++;
+									return { phase: "installing", message: "Downloading and checking voice models…" };
+								},
+								audio: async ({ command, pcm }) => {
+									audioCalls++;
+									const texts: string[] = [];
+									const final = () => {
+										if (!voiced) return;
+										voiced = false;
+										quietFrames = 0;
+										transcription++;
+										if (mode !== "filler") texts.push(`Phrase ${transcription}`);
+									};
+									if (command === "begin" || command === "cancel") {
+										quietFrames = 0;
+										voiced = false;
+										return texts;
+									}
+									const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+									for (let offset = 0; offset < pcm.length; offset += frameSize * 2) {
+										if (view.getInt16(offset, true)) {
+											voiced = true;
+											quietFrames = 0;
+										} else if (voiced && ++quietFrames >= 63) final();
+									}
+									if (command === "finish") final();
+									return texts;
 								},
 							}),
 							{ admit: () => constant(allow({})) },
@@ -271,6 +243,18 @@ async function testVoiceMessages(
 			);
 		}
 		show(where);
+		if (mode === "setup") {
+			const setup = await page.screen.findByRole("button", { name: "Set up local voice" });
+			assert.equal(setupCalls, 0);
+			setup.click();
+			const install = await page.screen.findByRole("button", { name: "Install voice models" });
+			assert.equal(setupCalls, 0);
+			install.click();
+			await page.screen.findByRole("button", { name: /Start listening/ });
+			assert.equal(setupCalls, 1);
+			assert.equal(audioCalls, 0);
+			return;
+		}
 		let button = await page.screen.findByRole("button", { name: /Start listening/ });
 		if (mode === "phone") assert.equal(page.screen.queryByRole("button", { name: "More" }), null);
 		const prototype = Object.getPrototypeOf(button) as HTMLButtonElement;
@@ -384,10 +368,9 @@ async function testVoiceMessages(
 		assert.ok(button.querySelector("i"));
 		if (mode === "filler") {
 			feed(talking, 25);
-			await waitFor(() => assert.equal(input.textContent, "Phrase 1"));
-			feed(talking, 10);
-			feed(quiet, 63);
-			await waitFor(() => assert.equal(input.textContent, ""));
+			feed(quiet, 71);
+			await waitFor(() => assert.equal(transcription, 1));
+			assert.equal(input.textContent, "");
 			assert.deepEqual(messages, []);
 			assert.ok(!page.screen.queryByRole("alert"));
 			assert.equal(button.getAttribute("aria-pressed"), "true");
@@ -395,7 +378,7 @@ async function testVoiceMessages(
 		}
 		if (mode === "draft") {
 			feed(talking, 25);
-			feed(quiet, 63);
+			feed(quiet, 71);
 			await waitFor(() => assert.equal(input.textContent, "Before Phrase 1 after"));
 			assert.deepEqual(messages, []);
 			feed(talking, 20);
@@ -407,10 +390,11 @@ async function testVoiceMessages(
 		}
 		if (interrupt) {
 			feed(talking, 25);
-			await waitFor(() => assert.equal(input.textContent, "Phrase 1"));
-			assert.deepEqual(calls, [], "a preview must not interrupt");
+			await waitFor(() => assert.ok(audioCalls >= 3));
+			assert.equal(input.textContent, "");
+			assert.deepEqual(calls, [], "audio before the final endpoint must not interrupt");
 			if (mode === "refused") button.click();
-			else feed(quiet, 63);
+			else feed(quiet, 71);
 			await waitFor(() => assert.deepEqual(calls, ["stop"]));
 			assert.deepEqual(messages, [], "send must wait for Stop to settle");
 			assert.equal(input.textContent, "");
@@ -418,16 +402,16 @@ async function testVoiceMessages(
 			stoppedRun();
 			if (mode === "refused") {
 				await page.screen.findByRole("alert");
-				assert.match(input.textContent ?? "", /^Phrase 2\s*Typed$/);
+				assert.match(input.textContent ?? "", /^Phrase 1\s*Typed$/);
 				assert.deepEqual(calls, ["stop"]);
 				assert.deepEqual(messages, []);
 				return;
 			}
-			await waitFor(() => assert.deepEqual(messages, [["Phrase 2"]]));
+			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"]]));
 			assert.deepEqual(calls, ["stop", "send"]);
 			assert.equal(input.textContent, "Typed", "dictation must not send or erase later draft edits");
 			await page.user.type(input, "{Enter}");
-			await waitFor(() => assert.deepEqual(messages, [["Phrase 2"], ["Typed"]]));
+			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"], ["Typed"]]));
 			assert.deepEqual(calls, ["stop", "send"], "text sends use the normal composer");
 			assert.deepEqual(page.errors, []);
 			return;
@@ -437,12 +421,11 @@ async function testVoiceMessages(
 			const wave = button.querySelector("span[aria-hidden=true]");
 			const bar = wave?.querySelector("i");
 			assert.ok(bar && Number.parseFloat(bar.style.height) > 10);
-			await waitFor(() => assert.equal(page.screen.getByRole("textbox").textContent, `Phrase ${phrase * 2 - 1}`));
+			assert.equal(input.textContent, "");
 			feed(quiet, 62);
-			assert.equal(bar?.style.height, "3px");
-			await waitFor(() => assert.equal(page.screen.getByRole("textbox").textContent, `Phrase ${phrase * 2}`));
+			assert.equal(bar.style.height, "3px");
 			assert.equal(messages.length, phrase - 1);
-			feed(quiet, 1);
+			feed(quiet, 9);
 			await waitFor(() => assert.equal(messages.length, phrase));
 			if (fresh && phrase === 1) {
 				const unrelated = ids.session("unrelated");
@@ -463,7 +446,7 @@ async function testVoiceMessages(
 		button.click();
 		await waitFor(() => assert.equal(button.getAttribute("aria-pressed"), "false"));
 		assert.equal(stopped, true);
-		assert.deepEqual(messages, [["Phrase 2"], ["Phrase 4"], ["Phrase 5"]]);
+		assert.deepEqual(messages, [["Phrase 1"], ["Phrase 2"], ["Phrase 3"]]);
 		assert.deepEqual(page.errors, []);
 	} finally {
 		stoppedRun();

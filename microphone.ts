@@ -1,14 +1,12 @@
 import { captureModulePath } from "./capture-path.ts";
 import { SpeechFrames } from "./resample.ts";
-import { SpeechDetector, type SpeechUpdate } from "./speech.ts";
 
 export async function listen(
 	signal: AbortSignal,
-	emit: SpeechUpdate,
+	capture: { append: (frame: Float32Array) => number; finish: () => Promise<void> },
 	level: (volume: number) => void,
 	failed: (message: string) => void,
 	ready: () => void,
-	candidate?: { append: (frame: Float32Array) => number; finish: () => Promise<void> },
 ) {
 	const context = new AudioContext();
 	let stream: MediaStream | undefined;
@@ -39,8 +37,7 @@ export async function listen(
 		else failed("Microphone permission granted, but the browser sent no audio");
 	}, 4000);
 	const input = context.createMediaStreamSource(stream);
-	const detector = candidate ?? new SpeechDetector(emit);
-	const frames = new SpeechFrames(context.sampleRate, (frame) => level(detector.append(frame)));
+	const frames = new SpeechFrames(context.sampleRate, (frame) => level(capture.append(frame)));
 	function receive(input: Float32Array) {
 		if (signal.aborted || input.length === 0) return;
 		if (audioTimeout !== undefined) {
@@ -57,7 +54,7 @@ export async function listen(
 	if (context.state !== "running") void context.resume().catch(() => {});
 	return () => {
 		release();
-		return detector.finish();
+		return capture.finish();
 	};
 }
 

@@ -26,3 +26,10 @@
 	border-radius: 2px;
 	transition: height 60ms linear;
 }
+.setup {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.4em;
+	font-size: 12px;
+}

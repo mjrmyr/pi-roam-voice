@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { platformPackage, runtimeCache, runtimeReady, runtimeSupported } from "../runtime-paths.ts";
+import { download, run } from "./download.mjs";
+
+const parakeet = {
+	url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+	sha256: "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
+};
+const silero = {
+	url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+	sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+};
+// Pinned integrity for the corresponding npm release tarballs. No package install scripts are run.
+const hashes = {
+	"sherpa-onnx-node": "VAwp1vsgjFH7k9OyLiAldKujzEGW7fUqXxBLgYfxIA4nQoJL5sHbpuMA+xfT0bo6XIIlOMPQUMTHaVR96++BhA==",
+	"sherpa-onnx-linux-x64": "jN2ZD8zg7WNLJtE9+qBytyQ6okyppEEfnjOZYE2dRQL1fLlfCwpA94y2W1RoF99dI6KxYHanvWILIqs0jsRSBQ==",
+	"sherpa-onnx-linux-arm64":
+		"iou2bxfwlEhQ+mx5D44dBL3RtpkZGdPmpFUrNEy2wORZRVJHZKSI4o+GyafWw/IkCpRF9eCGGZtFM0K1Nx6eMA==",
+	"sherpa-onnx-darwin-x64": "5xy7EAeHETMxumpvH9XVNCu6ObK9SuSdqgYUoU73Ov3POAh7VM0axUGjPrfenRrdfkoomcs2jaTg48NvHama1Q==",
+	"sherpa-onnx-darwin-arm64":
+		"s4NckU2HXB+cdWVELMnSGcTEzPUXB4lHGipESIuCWnUdsLWE68YmGuxczykgaWqci5uHFp2Szd19YRcjsSAv4Q==",
+};
+
+function check(root) {
+	execFileSync(process.execPath, [fileURLToPath(new URL("./silero-parakeet.mjs", import.meta.url)), root, "--check"], {
+		stdio: "inherit",
+		timeout: 45000,
+	});
+}
+
+async function setup(root) {
+	if (runtimeReady(root)) return check(root);
+	if (existsSync(root)) throw new Error(`Move the incomplete voice cache at ${root} and retry`);
+	mkdirSync(dirname(root), { recursive: true, mode: 0o700 });
+	const stage = mkdtempSync(join(dirname(root), ".voice-setup-"));
+	try {
+		const unpacked = join(stage, "runtime");
+		const models = join(unpacked, "models");
+		mkdirSync(models, { recursive: true });
+		for (const name of ["sherpa-onnx-node", platformPackage]) {
+			const archive = join(stage, `${name}.tgz`);
+			await download(
+				{ url: `https://registry.npmjs.org/${name}/-/${name}-2.0.4.tgz`, sha512: hashes[name] },
+				archive,
+			);
+			const dir = join(unpacked, "node_modules", name);
+			mkdirSync(dir, { recursive: true });
+			run("tar", ["-xzf", archive, "--strip-components=1", "-C", dir]);
+		}
+		const archive = join(stage, "parakeet.tar.bz2");
+		await download(parakeet, archive);
+		await download(silero, join(models, "silero_vad.onnx"));
+		run("tar", ["-xjf", archive, "--strip-components=1", "-C", models]);
+		check(unpacked);
+		writeFileSync(join(unpacked, ".verified"), "Silero and Parakeet checked locally\n");
+		if (runtimeReady(root)) return;
+		renameSync(unpacked, root);
+	} finally {
+		rmSync(stage, { recursive: true, force: true });
+	}
+}
+
+try {
+	if (!runtimeSupported()) throw new Error("Setup needs an x64 or arm64 Linux or macOS host");
+	const [flag, path] = process.argv.slice(2);
+	const root = path ? resolve(path) : runtimeCache();
+	if (flag === "--check") check(root);
+	else if (flag === "--help") console.log("Usage: node scripts/setup-voice.mjs [--check]");
+	else if (!flag) await setup(root);
+	else throw new Error("Expected --check or no argument");
+	if (flag !== "--help") console.log("Local voice is ready.");
+} catch (error) {
+	console.error(`Voice setup: ${error.message}`);
+	process.exitCode = 1;
+}

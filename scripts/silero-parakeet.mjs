@@ -1,6 +1,6 @@
 // Local CPU inference worker. No audio or transcripts are written to disk.
 import { frameSize, sampleRate } from "../speech.ts";
-import { decodeCandidate, loadCandidate } from "./candidate-models.mjs";
+import { decodeSpeech, loadModels } from "./models.mjs";
 
 let engine;
 let active;
@@ -20,7 +20,7 @@ function touch() {
 function processAudio({ id, command, pcm }) {
 	if (command === "begin") {
 		clear();
-		engine ??= loadCandidate(process.argv[2]);
+		engine ??= loadModels(process.argv[2]);
 		active = { id, elapsed: 0, pending: "", earlyEnd: undefined };
 		touch();
 		return [];
@@ -44,7 +44,7 @@ function processAudio({ id, command, pcm }) {
 		while (!vad.isEmpty()) {
 			const { start, samples } = vad.front(false);
 			if (samples.length) {
-				const text = decodeCandidate(recognizer, samples);
+				const text = decodeSpeech(recognizer, samples);
 				if (text) active.pending = [active.pending, text].filter(Boolean).join(" ");
 			}
 			vad.pop();
@@ -72,6 +72,13 @@ function processAudio({ id, command, pcm }) {
 		clear();
 	} else touch();
 	return texts;
+}
+
+if (process.argv[3] === "--check") {
+	const { vad, recognizer } = loadModels(process.argv[2]);
+	vad.acceptWaveform(new Float32Array(frameSize));
+	decodeSpeech(recognizer, new Float32Array(sampleRate));
+	process.exit(0);
 }
 
 process.on("message", (request) => {

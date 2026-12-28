@@ -4,7 +4,7 @@ export const batchBytes = 8 * frameSize * 2;
 
 type Send = (command: "begin" | "push" | "finish" | "cancel", pcm: Uint8Array) => Promise<readonly string[]>;
 
-export function candidateCapture(
+export function voiceCapture(
 	signal: AbortSignal,
 	send: Send,
 	transcript: (text: string) => void,

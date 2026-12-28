@@ -1,6 +1,6 @@
 {
 	"name": "mjrmyr.voice",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Voice messages",
-	"description": "Dictate with local speech recognition on macOS and Linux."
+	"description": "Dictate with local Silero and Parakeet, without live previews or spoken replies."
 }
