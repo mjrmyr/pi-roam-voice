@@ -15,4 +15,4 @@ class MicrophoneCapture extends AudioWorkletProcessor {
 	}
 }
 
-registerProcessor("mjrmyr-dictation-capture", MicrophoneCapture);
+registerProcessor("mjrmyr-pi-roam-voice-capture", MicrophoneCapture);

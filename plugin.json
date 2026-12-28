@@ -1,5 +1,5 @@
 {
-	"name": "mjrmyr.dictation",
+	"name": "mjrmyr.pi-roam-voice",
 	"version": "0.2.0",
 	"title": "Voice dictation",
 	"description": "Dictate with local Silero and Parakeet, without live previews or spoken replies."
