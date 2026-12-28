@@ -122,8 +122,8 @@ async function testVoiceMessages(
 			},
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
 			facets: [
-				...(mode === "phone" ? [{ name: "km.quote-selection", facet: quoteSelection }] : []),
-				{ name: "km.voice", facet: voice },
+				...(mode === "phone" ? [{ name: "mjrmyr.quote-selection", facet: quoteSelection }] : []),
+				{ name: "mjrmyr.voice", facet: voice },
 			],
 			serve: [
 				{

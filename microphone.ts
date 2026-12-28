@@ -68,7 +68,7 @@ async function connectCapture(
 		try {
 			await context.audioWorklet.addModule(captureModulePath);
 			if (signal.aborted) return;
-			const capture = new AudioWorkletNode(context, "km-voice-capture");
+			const capture = new AudioWorkletNode(context, "mjrmyr-voice-capture");
 			capture.port.onmessage = ({ data }: MessageEvent<Float32Array>) => receive(data);
 			input.connect(capture).connect(context.destination);
 			return () => capture.port.close();

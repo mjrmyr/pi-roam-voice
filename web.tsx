@@ -11,7 +11,7 @@ import type { SpeechUpdate } from "./speech.ts";
 import styles from "./voice.module.css";
 
 export default defineFacet((_host, self) => {
-	composerPart(self, { slot: "controls", part: "km.voice.microphone", component: VoiceControl });
+	composerPart(self, { slot: "controls", part: "mjrmyr.voice.microphone", component: VoiceControl });
 });
 function VoiceControl({ where }: ComposerButtonProps) {
 	const me = useMe();
