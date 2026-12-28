@@ -97,7 +97,16 @@ it("wraps 16 kHz mono PCM as a WAV without changing its samples", () => {
 });
 
 it("filters known Whisper noise markers and standalone fillers without dropping dictated words", () => {
-	for (const noise of ["[BLANK_AUDIO]", "(coughing)\n[Silence]", "[NO_SPEECH]", "Mm-hmm.", "(coughs) Mhm!"])
+	for (const noise of [
+		"[BLANK_AUDIO]",
+		"(coughing)\n[Silence]",
+		"[NO_SPEECH]",
+		"Mm-hmm.",
+		"(coughs) Mhm!",
+		"[Bell]",
+		"*snoring*",
+		"(air whooshing)",
+	])
 		assert.equal(cleanWhisperTranscript(noise), "");
 	assert.equal(
 		cleanWhisperTranscript("  Please [BLANK_AUDIO]\n continue (coughs) today.  "),
@@ -107,7 +116,10 @@ it("filters known Whisper noise markers and standalone fillers without dropping 
 		cleanWhisperTranscript("Mm-hmm, send yes. Keep [draft] (for tomorrow)."),
 		"Mm-hmm, send yes. Keep [draft] (for tomorrow).",
 	);
-	assert.equal(cleanWhisperTranscript("Yes."), "Yes.");
+	assert.equal(
+		cleanWhisperTranscript("Yes. I heard a bell. Keep *this* word."),
+		"Yes. I heard a bell. Keep *this* word.",
+	);
 });
 
 const session = ids.session("session");
