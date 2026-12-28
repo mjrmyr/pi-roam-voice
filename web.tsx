@@ -1,7 +1,8 @@
 import { Composer, IconButton } from "@earendil-works/elanor-react";
-import { defineFacet, type SessionId } from "@earendil-works/pi-roam/v1";
+import { defineFacet, type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
-import { useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
+import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
+import { type ConversationView, type LiveState, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -16,7 +17,7 @@ export default defineFacet((_host, self) => {
 function VoiceControl({ where }: ComposerButtonProps) {
 	const me = useMe();
 	if (me?.kind !== "person" || !me.owner) return null;
-	return <Dictation key={where.conversation ?? where.workspace} where={where} />;
+	return <Dictation key={`${where.workspace}/${where.conversation ?? ""}`} where={where} />;
 }
 let resumeIn: { session: SessionId; expires: number } | undefined;
 function ResumeVoice({
@@ -44,6 +45,17 @@ function Dictation({ where }: { where: MentionWhere }) {
 	const composer = Composer.useActions();
 	const hold = useHeld(Speech, {}, [] as const);
 	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
+	const target =
+		where.session !== undefined && where.conversation !== undefined
+			? { session: where.session, conversation: where.conversation }
+			: undefined;
+	const conversation = useHeld(AgentConversation, target, [] as const);
+	const feed = conversation.kind === "ready" ? conversation.held : undefined;
+	const { overlap } = useAction(feed);
+	const latest = useRef({ feed, overlap });
+	useLayoutEffect(() => {
+		latest.current = { feed, overlap };
+	}, [feed, overlap]);
 	const wave = useRef<HTMLSpanElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const current = useRef<AbortController | undefined>(undefined);
@@ -52,6 +64,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 	const [starting, setStarting] = useState(false);
 	const [dictatingDraft, setDictatingDraft] = useState(false);
 	const [finishing, setFinishing] = useState(false);
+	const [interrupting, setInterrupting] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
 	function checkComposerVisible() {
 		if (document.hidden) throw new Error("Pi is not visible");
@@ -63,6 +76,30 @@ function Dictation({ where }: { where: MentionWhere }) {
 		const value = composer.getValue();
 		if (preview ? value.length !== 1 || value[0] !== preview : value.length !== 0)
 			throw new Error("Draft changed · voice stopped");
+	}
+	function interruptAndSend(text: string): Promise<void> | undefined {
+		const { feed, overlap } = latest.current;
+		const stop = feed?.can.stop?.abort;
+		const send = feed?.can.send?.submit;
+		const view = feed?.can.read?.view.value as ConversationView | null | undefined;
+		const live = view?.docs["pi.live"] as LiveState | undefined;
+		if (!stop || !send || !live?.run) return;
+
+		// Capture only the finalized dictation. Stop may return queued messages to this draft while we wait.
+		if (!composer.insert([], { at: { start: 0, end: text.length } })) throw new Error("Check your draft");
+		setInterrupting(true);
+		const requestId = uuidv7();
+		return overlap(async (ctx) => {
+			await stop(ctx);
+			await send({ parts: [text], whenBusy: "steer", to: "agent", requestId }, ctx);
+		})
+			.then((result) => {
+				if (result.kind === "failed") {
+					composer.insert(composer.getValue().length ? `${text}\n\n` : text, { at: { start: 0, end: 0 } });
+					throw new Error(result.error);
+				}
+			})
+			.finally(() => setInterrupting(false));
 	}
 	async function start() {
 		if (hold.kind !== "ready") return;
@@ -154,7 +191,11 @@ function Dictation({ where }: { where: MentionWhere }) {
 						const timeout = setTimeout(() => fail("Session did not open · voice stopped"), 15000);
 						signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
 						composer.submit(new CustomEvent("pi:composer-handover", { detail: handover }));
-					} else composer.submit();
+					} else {
+						const interrupted = interruptAndSend(text);
+						if (interrupted) await interrupted;
+						else composer.submit();
+					}
 					preview = "";
 				})
 				.catch((reason) => fail(reason.message))
@@ -220,6 +261,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 				<ResumeVoice session={where.session} conversation={where.conversation} start={start} />
 			)}
 			{starting && <output className={styles.status}>Starting mic…</output>}
+			{interrupting && <output className={styles.status}>Interrupting Pi…</output>}
 			{error && (
 				<span role="alert" className={styles.error}>
 					{error}
