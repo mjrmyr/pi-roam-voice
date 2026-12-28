@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { platformPackage, runtimeCache, runtimeReady, runtimeSupported } from "../runtime-paths.ts";
+import { platformPackage, runtimeReady, runtimeSupported } from "../runtime-paths.ts";
 import { download, run } from "./download.mjs";
 
 const parakeet = {
@@ -67,12 +67,14 @@ async function setup(root) {
 try {
 	if (!runtimeSupported()) throw new Error("Setup needs an x64 or arm64 Linux or macOS host");
 	const [flag, path] = process.argv.slice(2);
-	const root = path ? resolve(path) : runtimeCache();
-	if (flag === "--check") check(root);
-	else if (flag === "--help") console.log("Usage: node scripts/setup-voice.mjs [--check]");
-	else if (!flag) await setup(root);
-	else throw new Error("Expected --check or no argument");
-	if (flag !== "--help") console.log("Local voice is ready.");
+	const usage = "Usage: node scripts/setup-voice.mjs --check <runtime-directory>";
+	if (flag === "--help") console.log(usage);
+	else if (path && (flag === "--check" || flag === "--install")) {
+		const root = resolve(path);
+		if (flag === "--check") check(root);
+		else await setup(root);
+		console.log("Local voice is ready.");
+	} else throw new Error(usage);
 } catch (error) {
 	console.error(`Voice setup: ${error.message}`);
 	process.exitCode = 1;

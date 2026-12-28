@@ -1,10 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import { defineFacet } from "@earendil-works/pi-roam/v1";
-import { admitOwner, Http } from "@earendil-works/pi-roam/v1/server";
+import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
+import { admitOwner, Http, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { CacheOwner } from "./cache-lifecycle.ts";
 import { captureModulePath } from "./capture-path.ts";
 import { LocalSpeech } from "./own.ts";
+import { voicePlugin } from "./plugin.ts";
 import { Recognizer } from "./recognizer.ts";
+import { voiceCache } from "./runtime-paths.ts";
 import { VoiceSetup } from "./voice-setup.ts";
 
 export default defineFacet((host, self) => {
@@ -26,22 +29,53 @@ export default defineFacet((host, self) => {
 		},
 	});
 	const entry = pluginFile("scripts/silero-parakeet.mjs");
-	const setup = new VoiceSetup(pluginFile("scripts/setup-voice.mjs"), pluginFile("voice-runtime"));
+	const installer = pluginFile("scripts/setup-voice.mjs");
+	let setup: VoiceSetup | undefined;
+	let owner: CacheOwner | undefined;
+	contribute(host, voicePlugin.id("cache-owner"), (life) => {
+		const runtime = life.registry(ServerRuntime);
+		life.open(
+			async (context) => {
+				owner ??= new CacheOwner(runtime.value);
+				await owner.remember(context);
+				setup ??= new VoiceSetup(installer, voiceCache(runtime.value.cacheDir));
+				void setup.ready();
+				return { owner, setup };
+			},
+			async (state, reason, context) => {
+				if (reason.kind !== "close" && (await state.owner.uninstalled(context))) await state.setup.remove();
+			},
+		);
+	});
 	host.serve(
 		LocalSpeech,
 		(_params, _principal, _admitted, life) => {
+			const runtime = life.registry(ServerRuntime);
+			const local = () => {
+				setup ??= new VoiceSetup(installer, voiceCache(runtime.value.cacheDir));
+				return setup;
+			};
 			const native = life.open(
 				async () => ({ runner: undefined as Recognizer | undefined }),
 				({ runner }) => runner?.stop(),
 			);
 			return {
-				status: async () => setup.status(),
-				setup: async () => setup.setup(),
+				status: async (_request, context) => {
+					owner ??= new CacheOwner(runtime.value);
+					await owner.remember(context);
+					await local().ready();
+					return local().status();
+				},
+				setup: async () => {
+					await local().ready();
+					return local().setup();
+				},
 				audio: async (request) => {
 					const state = native.value;
 					if (!state.runner) {
 						if (request.command === "cancel") return [];
-						const root = setup.root();
+						await local().ready();
+						const root = local().root();
 						if (!root) throw new Error("Set up local voice on this Pi first");
 						state.runner = new Recognizer(entry, root);
 					}

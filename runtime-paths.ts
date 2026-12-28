@@ -13,7 +13,11 @@ export const modelFiles = [
 	"silero_vad.onnx",
 ];
 
-export function runtimeCache() {
+export function voiceCache(piCacheDir: string) {
+	return join(piCacheDir, "mjrmyr.pi-roam-voice");
+}
+
+export function legacyRuntimeCache() {
 	return join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "pi-roam-voice", runtimeVersion);
 }
 

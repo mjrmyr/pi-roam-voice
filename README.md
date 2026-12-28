@@ -6,9 +6,11 @@ Dictate into Pi using local **Silero VAD** and **Parakeet TDT 0.6B v3**. The plu
 
 1. Add this repository as a plugin source in Pi Roam and enable **Voice dictation**. The Pi host needs x64 or arm64 Linux or macOS with `curl` and `tar` (including bzip2 support).
 2. As the Pi owner, click the mic and choose **Install voice models**. Nothing downloads before you confirm. Setup downloads about 500 MB to the Pi host, checks the pinned downloads and runs a local inference check before marking the installation ready. Allow roughly 1.2 GB of free space for setup.
-3. Once the install finishes, click the mic again to start dictating. The models are shared across sessions on that Pi. No `npm ci`, model files, separate speech server or runtime package installation are needed for plugin users.
+3. Once the install finishes, click the mic again to start dictating. The models are shared across sessions on that Pi, not across Pis. No `npm ci`, manual model downloads, or separate speech server are needed.
 
-On the Pi host, the optional `node scripts/setup-voice.mjs --check` command checks an existing installation without downloading anything. The installation lives under `pi-roam-voice` in the Pi user's cache (`$XDG_CACHE_HOME` or `~/.cache`).
+The runtime and models live under `mjrmyr.pi-roam-voice/` in **this Pi’s cache**, as reported by `pi-roam paths`. An existing verified installation from the previous user-wide cache is moved to this Pi when possible, without downloading it again.
+
+Uninstall the plugin source **while the plugin is enabled** to remove its cached models too. Disabling the plugin or updating it keeps the cache. If it was already disabled or removed outside Pi Roam, the plugin cannot run cleanup; remove just `mjrmyr.pi-roam-voice/` from that Pi’s cache if you want to free the space.
 
 ## Dictation
 
