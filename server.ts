@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { admitOwner, Http } from "@earendil-works/pi-roam/v1/server";
+import { useCandidate } from "./candidate-config.ts";
+import { CandidateRunner } from "./candidate-server.ts";
 import { captureModulePath } from "./capture-path.ts";
-import { Speech } from "./own.ts";
+import { CandidateSpeech, Speech } from "./own.ts";
 import { transcribeWithWhisper } from "./whisper.ts";
 
 function transcribeWithParakeet(pcm: Uint8Array): Promise<string> {
@@ -36,6 +38,21 @@ export default defineFacet((host, self) => {
 			},
 		},
 	});
+	if (useCandidate) {
+		const entry = pluginFile("scripts/silero-parakeet.mjs");
+		const models = process.env.PI_VOICE_BENCH_MODELS || join(dirname(entry), "..", "candidate-models");
+		host.serve(
+			CandidateSpeech,
+			(_params, _principal, _admitted, life) => {
+				const runner = life.open(
+					async () => new CandidateRunner(entry, models),
+					(value) => value.stop(),
+				);
+				return { audio: (request) => runner.value.audio(request) };
+			},
+			{ admit: admitOwner, untraced: true },
+		);
+	}
 	const transcribe = process.platform === "linux" ? transcribeWithWhisper : transcribeWithParakeet;
 	host.serve(Speech, () => ({ transcribe: ({ pcm }) => transcribe(pcm) }), {
 		admit: admitOwner,

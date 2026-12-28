@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import sherpa from "sherpa-onnx-node";
 import { frameSize, SpeechDetector, sampleRate } from "../speech.ts";
-import { cleanWhisperTranscript, transcribeWithWhisper } from "../whisper.ts";
+import { transcribeWithWhisper } from "../whisper.ts";
+import { decodeCandidate, loadCandidate } from "./candidate-models.mjs";
 import { download, run } from "./download.mjs";
 
 const parakeet = {
@@ -58,42 +59,6 @@ async function setup() {
 	}
 }
 
-function loadCandidate() {
-	const file = (name) => join(models, name);
-	const start = performance.now();
-	const recognizer = new sherpa.OfflineRecognizer({
-		featConfig: { sampleRate, featureDim: 80 },
-		modelConfig: {
-			transducer: {
-				encoder: file("encoder.int8.onnx"),
-				decoder: file("decoder.int8.onnx"),
-				joiner: file("joiner.int8.onnx"),
-			},
-			tokens: file("tokens.txt"),
-			modelType: "nemo_transducer",
-			numThreads: 4,
-			provider: "cpu",
-		},
-	});
-	const vad = new sherpa.Vad(
-		{
-			sileroVad: {
-				model: file("silero_vad.onnx"),
-				threshold: 0.5,
-				minSpeechDuration: 0.25,
-				minSilenceDuration: 2,
-				windowSize: frameSize,
-				maxSpeechDuration: 14,
-			},
-			sampleRate,
-			numThreads: 1,
-			provider: "cpu",
-		},
-		25,
-	);
-	return { recognizer, vad, loadMs: roundMs(performance.now() - start) };
-}
-
 function captureEndpoints(wave, vad) {
 	const baseline = [];
 	const candidate = [];
@@ -145,13 +110,11 @@ async function compare(path, { recognizer, vad }) {
 	const parakeet = [];
 	for (const { samples, endpointMs } of candidate) {
 		const start = performance.now();
-		const stream = recognizer.createStream();
-		stream.acceptWaveform({ sampleRate, samples });
-		recognizer.decode(stream);
+		const text = decodeCandidate(recognizer, samples);
 		parakeet.push({
 			endpointMs,
 			decodeMs: roundMs(performance.now() - start),
-			text: cleanWhisperTranscript(recognizer.getResult(stream).text),
+			text,
 		});
 	}
 	return {
@@ -172,7 +135,7 @@ async function main(args) {
 		return;
 	}
 	if (!ready(models)) throw new Error(`Models are missing at ${models}. Run with --setup first.`);
-	const candidate = loadCandidate();
+	const candidate = loadCandidate(models);
 	const clips = [];
 	for (const path of args) clips.push(await compare(resolve(path), candidate));
 	console.log(JSON.stringify({ parakeetLoadMs: candidate.loadMs, clips }, null, 2));

@@ -53,6 +53,10 @@ Setup fetches about 489 MB into the local cache; allow about 1 GB of temporary s
 
 Use clips with ordinary speech, short words with two-second gaps, and separate noise-only clips. Compare the transcripts and count false endpoints, false messages (nonempty text on noise), and dropped words. The output shows endpoint offsets on the recording timeline and measured decode time separately. Both detectors use a two-second pause. This is a replay, not live send latency: it excludes the browser, message delivery and preview reuse, and reports Parakeet's one-time model load separately from decoding. Test on your mic before choosing a default.
 
+## Try the experimental engine in chat
+
+For a local test checkout only, run `npm ci` and the benchmark `--setup` above, link the resulting model directory as `candidate-models` beside `plugin.json`, and set `useCandidate` to `true` in `candidate-config.ts`. Then apply that local plugin in Pi Roam. This replaces Whisper with Silero and Parakeet for that copy of the plugin. The CPU worker loads on first use and exits after three minutes idle. It keeps internal long-speech chunks in one message until the usual pause or manual stop. There is no live text preview in this mode yet. Change `useCandidate` back to `false` and apply to restore Whisper.
+
 ## Development
 
 Use Node 26.15.1 or later. The test harness uses Pi Roam 1.11 and applies its composer handover and transcript patches to the local dependency before tests.

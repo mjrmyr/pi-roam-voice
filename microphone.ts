@@ -8,6 +8,7 @@ export async function listen(
 	level: (volume: number) => void,
 	failed: (message: string) => void,
 	ready: () => void,
+	candidate?: { append: (frame: Float32Array) => number; finish: () => Promise<void> },
 ) {
 	const context = new AudioContext();
 	let stream: MediaStream | undefined;
@@ -38,7 +39,7 @@ export async function listen(
 		else failed("Microphone permission granted, but the browser sent no audio");
 	}, 4000);
 	const input = context.createMediaStreamSource(stream);
-	const detector = new SpeechDetector(emit);
+	const detector = candidate ?? new SpeechDetector(emit);
 	const frames = new SpeechFrames(context.sampleRate, (frame) => level(detector.append(frame)));
 	function receive(input: Float32Array) {
 		if (signal.aborted || input.length === 0) return;
@@ -56,7 +57,7 @@ export async function listen(
 	if (context.state !== "running") void context.resume().catch(() => {});
 	return () => {
 		release();
-		detector.finish();
+		return detector.finish();
 	};
 }
 

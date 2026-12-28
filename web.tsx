@@ -6,8 +6,10 @@ import { type ConversationView, type LiveState, useAction, useHeld, useMe } from
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { candidateCapture } from "./candidate-client.ts";
+import { useCandidate } from "./candidate-config.ts";
 import { listen } from "./microphone.ts";
-import { Speech } from "./own.ts";
+import { CandidateSpeech, Speech } from "./own.ts";
 import type { SpeechUpdate } from "./speech.ts";
 import styles from "./voice.module.css";
 
@@ -45,6 +47,9 @@ function Dictation({ where }: { where: MentionWhere }) {
 	const composer = Composer.useActions();
 	const hold = useHeld(Speech, {}, [] as const);
 	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
+	const candidateHold = useHeld(CandidateSpeech, useCandidate ? {} : undefined, [] as const);
+	const candidate = candidateHold.kind === "ready" ? candidateHold.held : undefined;
+	const candidateAction = useAction(candidate);
 	const target =
 		where.session !== undefined && where.conversation !== undefined
 			? { session: where.session, conversation: where.conversation }
@@ -102,7 +107,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 			.finally(() => setInterrupting(false));
 	}
 	async function start() {
-		if (hold.kind !== "ready") return;
+		if (hold.kind !== "ready" || (useCandidate && !candidate)) return;
 		resumeIn = undefined;
 		const speech = hold.held.plain;
 		const insertIntoDraft = composer.getValue().length > 0;
@@ -143,14 +148,15 @@ function Dictation({ where }: { where: MentionWhere }) {
 				bar.style.height = `${3 + 15 * levels[index]}px`;
 			}
 		}
-		const emit: SpeechUpdate = (pcm, kind) => {
+		const emit = (pcm: Uint8Array, kind: Parameters<SpeechUpdate>[1], recognized?: string) => {
 			if (kind === "preview" && (queued || insertIntoDraft)) return;
 			queued++;
 			pending = pending
 				.then(async () => {
 					if (signal.aborted || opening) return;
 					let phrase = "";
-					if (partial?.bytes === pcm.length) phrase = partial.text;
+					if (recognized !== undefined) phrase = recognized;
+					else if (partial?.bytes === pcm.length) phrase = partial.text;
 					else if (pcm.length) {
 						const result = await action.overlap((ctx) => speech.transcribe({ pcm }, ctx));
 						if (signal.aborted) return;
@@ -208,7 +214,24 @@ function Dictation({ where }: { where: MentionWhere }) {
 			return;
 		}
 		try {
-			const finish = await listen(signal, emit, level, fail, () => setStarting(false));
+			const id = candidate ? uuidv7() : undefined;
+			const capture =
+				candidate && id
+					? candidateCapture(
+							signal,
+							async (command, pcm) => {
+								const result = await candidateAction.overlap((ctx) =>
+									candidate.plain.audio({ id, command, pcm }, ctx),
+								);
+								if (result.kind === "failed") throw new Error(result.error);
+								if (result.kind !== "done") throw new Error("Local speech recognition stopped");
+								return result.value;
+							},
+							(text) => emit(new Uint8Array(), "final", text),
+							fail,
+						)
+					: undefined;
+			const finish = await listen(signal, emit, level, fail, () => setStarting(false), capture);
 			if (!finish || signal.aborted) return;
 			function stopWhenHidden() {
 				if (document.hidden) fail("Voice stopped because Pi went into the background");
@@ -219,8 +242,12 @@ function Dictation({ where }: { where: MentionWhere }) {
 			setStop(() => () => {
 				keepListening = false;
 				setFinishing(true);
-				finish();
-				void pending.then(() => controller.abort());
+				void Promise.resolve(finish())
+					.then(() => pending)
+					.then(
+						() => controller.abort(),
+						() => fail("Could not finish voice dictation"),
+					);
 			});
 		} catch {
 			fail("Check microphone access");
@@ -271,8 +298,8 @@ function Dictation({ where }: { where: MentionWhere }) {
 				hierarchy="tertiary"
 				aria-pressed={!!stop}
 				aria-label={title}
-				title={title}
-				disabled={finishing || hold.kind !== "ready"}
+				title={useCandidate ? `${title} · Silero + Parakeet` : title}
+				disabled={finishing || hold.kind !== "ready" || (useCandidate && !candidate)}
 				onClick={starting ? () => current.current?.abort() : (stop ?? start)}
 			>
 				{icon}

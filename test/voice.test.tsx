@@ -7,6 +7,7 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
+import { batchBytes, candidateCapture } from "../candidate-client.ts";
 import { Speech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
 import { frameSize, SpeechDetector, sampleRate } from "../speech.ts";
@@ -15,6 +16,33 @@ import { cleanWhisperTranscript, whisperWav } from "../whisper.ts";
 
 const talking = new Float32Array(frameSize).fill(0.1);
 const quiet = new Float32Array(frameSize);
+
+it("batches live candidate audio in order and flushes the trailing frames on stop", async () => {
+	const controller = new AbortController();
+	const calls: [string, number][] = [];
+	const text: string[] = [];
+	const capture = candidateCapture(
+		controller.signal,
+		async (command, pcm) => {
+			calls.push([command, pcm.length]);
+			if (pcm.length) assert.equal(new DataView(pcm.buffer, pcm.byteOffset).getInt16(0, true), 3277);
+			return command === "finish" ? ["final words"] : [];
+		},
+		(phrase) => text.push(phrase),
+		assert.fail,
+	);
+	for (let index = 0; index < 9; index++) capture.append(talking);
+	await capture.finish();
+	assert.deepEqual(calls, [
+		["begin", 0],
+		["push", batchBytes],
+		["finish", frameSize * 2],
+	]);
+	assert.deepEqual(text, ["final words"]);
+	controller.abort();
+	assert.deepEqual(calls.at(-1), ["cancel", 0]);
+});
+
 it("ignores idle silence, keeps long speech together and flushes manual stop once", () => {
 	const finals: boolean[] = [];
 	const detector = new SpeechDetector((pcm, final) => {
