@@ -1,34 +1,22 @@
 import { Composer, IconButton } from "@earendil-works/elanor-react";
 import { defineFacet, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
-import { Components, componentOf, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
+import { useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CommandMicrophone, type VoiceDestination } from "./contract.web.ts";
 import { listen } from "./microphone.ts";
 import { Speech } from "./own.ts";
 import type { SpeechUpdate } from "./speech.ts";
 import styles from "./voice.module.css";
 
 export default defineFacet((_host, self) => {
-	self.contribute(Components, [componentOf(CommandMicrophone, Commands)]);
 	composerPart(self, { slot: "controls", part: "km.voice.microphone", component: VoiceControl });
 });
 function VoiceControl({ where }: ComposerButtonProps) {
 	const me = useMe();
 	if (me?.kind !== "person" || !me.owner) return null;
 	return <Dictation key={where.conversation ?? where.workspace} where={where} />;
-}
-function Commands(destination: VoiceDestination) {
-	const me = useMe();
-	return me?.kind === "person" && me.owner ? (
-		<Microphone destination={destination} composer={undefined} where={undefined} />
-	) : null;
-}
-function Dictation({ where }: { where: MentionWhere }) {
-	const composer = Composer.useActions();
-	return <Microphone destination={undefined} composer={composer} where={where} />;
 }
 let resumeIn: { session: SessionId; expires: number } | undefined;
 function ResumeVoice({
@@ -52,21 +40,10 @@ function ResumeVoice({
 	return null;
 }
 let active: AbortController | undefined;
-function Microphone({
-	destination,
-	composer,
-	where,
-}: {
-	destination: VoiceDestination | undefined;
-	where: MentionWhere | undefined;
-	composer: ReturnType<typeof Composer.useActions> | undefined;
-}) {
+function Dictation({ where }: { where: MentionWhere }) {
+	const composer = Composer.useActions();
 	const hold = useHeld(Speech, {}, [] as const);
 	const action = useAction(hold.kind === "ready" ? hold.held : undefined);
-	const latest = useRef(destination);
-	useLayoutEffect(() => {
-		latest.current = destination;
-	});
 	const wave = useRef<HTMLSpanElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const current = useRef<AbortController | undefined>(undefined);
@@ -75,52 +52,32 @@ function Microphone({
 	const [dictatingDraft, setDictatingDraft] = useState(false);
 	const [finishing, setFinishing] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
-	useLayoutEffect(() => {
-		if (!destination) return;
-		function toggle(event: KeyboardEvent) {
-			if (event.defaultPrevented || event.isComposing || !latest.current?.shortcut(event) || document.hidden) return;
-			event.preventDefault();
-			if (event.repeat) return;
-			if (stop) stop();
-			else if (hold.kind === "ready") void start();
-			else latest.current.error("Speech recognition is not ready yet.");
-		}
-		window.addEventListener("keydown", toggle, true);
-		return () => {
-			window.removeEventListener("keydown", toggle, true);
-		};
-	});
-	function checkDestination() {
+	function checkComposerVisible() {
 		if (document.hidden) throw new Error("Pi is not visible");
-		if (!composer) return;
 		if (!button.current?.getClientRects().length) throw new Error("Chat no longer visible");
 		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
 			throw new Error("Switch to Pi to use voice");
 	}
 	function checkAutoSendDraft(preview: string) {
-		const value = composer?.getValue();
-		if (value && (preview ? value.length !== 1 || value[0] !== preview : value.length !== 0))
+		const value = composer.getValue();
+		if (preview ? value.length !== 1 || value[0] !== preview : value.length !== 0)
 			throw new Error("Draft changed · voice stopped");
 	}
 	async function start() {
 		if (hold.kind !== "ready") return;
 		resumeIn = undefined;
 		const speech = hold.held.plain;
-		const insertIntoDraft = (composer?.getValue().length ?? 0) > 0;
+		const insertIntoDraft = composer.getValue().length > 0;
 		active?.abort();
 		const controller = new AbortController();
 		active = current.current = controller;
-		if (destination)
-			destination.cancel.addEventListener("abort", () => controller.abort(), { signal: controller.signal });
 		const { signal } = controller;
 		signal.addEventListener("abort", () => {
-			latest.current?.listening(false);
 			setStop(undefined);
 			setFinishing(false);
 			if (active === controller) active = undefined;
 		});
 
-		latest.current?.listening(true);
 		setError("");
 		setDictatingDraft(insertIntoDraft);
 		setStop(() => () => controller.abort());
@@ -129,8 +86,7 @@ function Microphone({
 		function fail(message: string) {
 			if (signal.aborted) return;
 			controller.abort();
-			if (latest.current) latest.current.error(message);
-			else setError(message);
+			setError(message);
 		}
 		let preview = "";
 		let opening = false;
@@ -165,15 +121,10 @@ function Microphone({
 					const text = [...parts, phrase].join(" ").trim();
 					if (kind === "segment" && phrase) parts.push(phrase);
 					if (kind === "final") parts = [];
-					if (composer && kind === "final" && !text && pcm.length)
-						setError("Pi received audio, but recognized no words");
-					else if (composer && text) setError("");
+					if (kind === "final" && !text && pcm.length) setError("Pi received audio, but recognized no words");
+					else if (text) setError("");
 					if (!text && kind !== "final") return;
-					checkDestination();
-					if (!composer) {
-						latest.current?.update(text, kind === "final");
-						return;
-					}
+					checkComposerVisible();
 					if (insertIntoDraft) {
 						if (kind === "final" && text && !composer.insert(text, { at: "caret", space: true }))
 							throw new Error("Could not insert dictation into the draft");
@@ -185,7 +136,7 @@ function Microphone({
 					preview = text;
 					if (kind !== "final" || !text) return;
 					checkAutoSendDraft(text);
-					if (where?.session === undefined && keepListening) {
+					if (where.session === undefined && keepListening) {
 						const handover = new window.EventTarget();
 						opening = true;
 						handover.addEventListener(
@@ -209,7 +160,7 @@ function Microphone({
 				});
 		};
 		try {
-			checkDestination();
+			checkComposerVisible();
 		} catch (reason) {
 			fail(String(reason));
 			return;
@@ -223,7 +174,6 @@ function Microphone({
 			document.addEventListener("visibilitychange", stopWhenHidden, { signal });
 			stopWhenHidden();
 			if (signal.aborted) return;
-			if (destination) return;
 			setStop(() => () => {
 				keepListening = false;
 				setFinishing(true);
@@ -234,15 +184,11 @@ function Microphone({
 			fail("Check microphone access");
 		}
 	}
-	const title = destination
-		? stop
-			? "Stop kaeno listening"
-			: "Start kaeno listening"
-		: stop
-			? dictatingDraft
-				? "Stop dictating into draft"
-				: "Stop listening and send"
-			: "Start listening · auto-send only when the input starts empty";
+	const title = stop
+		? dictatingDraft
+			? "Stop dictating into draft"
+			: "Stop listening and send"
+		: "Start listening · auto-send only when the input starts empty";
 	const icon = stop ? (
 		<span className={styles.wave} ref={wave} aria-hidden="true">
 			<i />
@@ -266,25 +212,9 @@ function Microphone({
 			<path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3" />
 		</svg>
 	);
-	if (destination)
-		return (
-			<button
-				type="button"
-				className={styles.command}
-				aria-label={title}
-				aria-pressed={!!stop}
-				title={title}
-				disabled={hold.kind !== "ready"}
-				onClick={stop ?? start}
-			>
-				{icon}
-				{stop ? "Listening" : "Start listening"}
-				{stop && <span className={styles.stop} aria-hidden="true" />}
-			</button>
-		);
 	return (
 		<>
-			{hold.kind === "ready" && where?.session && resumeIn?.session === where.session && (
+			{hold.kind === "ready" && where.session && resumeIn?.session === where.session && (
 				<ResumeVoice session={where.session} conversation={where.conversation} start={start} />
 			)}
 			{error && (

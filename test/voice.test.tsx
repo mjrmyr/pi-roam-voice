@@ -6,7 +6,6 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
-import kaeno from "../../kaeno/web.tsx";
 import quoteSelection from "../../quote-selection/web.tsx";
 import { Speech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
@@ -92,7 +91,7 @@ it("keeps listening only in the session created by the first voice message", () 
 it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 
-it("leaves the mic in the phone composer with Kaeno and Quote Selection enabled", () =>
+it("leaves the mic in the phone composer with Quote Selection enabled", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "phone"));
 
 it("inserts dictation at the caret of an existing draft without sending it", () =>
@@ -123,12 +122,7 @@ async function testVoiceMessages(
 			},
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
 			facets: [
-				...(mode === "phone"
-					? [
-							{ name: "km.kaeno", facet: kaeno },
-							{ name: "km.quote-selection", facet: quoteSelection },
-						]
-					: []),
+				...(mode === "phone" ? [{ name: "km.quote-selection", facet: quoteSelection }] : []),
 				{ name: "km.voice", facet: voice },
 			],
 			serve: [
