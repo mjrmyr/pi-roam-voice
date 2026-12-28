@@ -76,7 +76,7 @@ function connectCapture(
 ): () => void {
 	if (useWorklet) {
 		try {
-			const capture = new AudioWorkletNode(context, "mjrmyr-voice-capture");
+			const capture = new AudioWorkletNode(context, "mjrmyr-dictation-capture");
 			capture.port.onmessage = ({ data }: MessageEvent<Float32Array>) => receive(data);
 			input.connect(capture).connect(context.destination);
 			return () => capture.port.close();

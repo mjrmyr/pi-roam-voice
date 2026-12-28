@@ -1,10 +1,10 @@
-# Voice messages
+# Voice dictation
 
 Dictate into Pi using local **Silero VAD** and **Parakeet TDT 0.6B v3**. The plugin does not read replies aloud and does not show partial text while you speak.
 
 ## One-time setup
 
-1. Add this repository as a plugin source in Pi Roam and enable **Voice messages**. The Pi host needs x64 or arm64 Linux or macOS with `curl` and `tar` (including bzip2 support).
+1. Add this repository as a plugin source in Pi Roam and enable **Voice dictation**. The Pi host needs x64 or arm64 Linux or macOS with `curl` and `tar` (including bzip2 support).
 2. As the Pi owner, click the mic and choose **Install voice models**. Nothing downloads before you confirm. Setup downloads about 500 MB to the Pi host, checks the pinned downloads and runs a local inference check before marking the installation ready. Allow roughly 1.2 GB of free space for setup.
 3. Once the install finishes, click the mic again to start dictating. The models are shared across sessions on that Pi. No `npm ci`, model files, separate speech server or runtime package installation are needed for plugin users.
 

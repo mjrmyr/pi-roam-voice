@@ -171,7 +171,7 @@ async function testVoiceMessages(
 				children: [{ workspace: session, kind: ids.kind("pi.sessions.session"), name: "New session" }],
 			},
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
-			facets: [{ name: "mjrmyr.voice", facet: voice }],
+			facets: [{ name: "mjrmyr.dictation", facet: voice }],
 			serve: [
 				...(fresh ? [] : [agentConversation]),
 				{

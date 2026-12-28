@@ -1,6 +1,6 @@
 {
-	"name": "mjrmyr.voice",
+	"name": "mjrmyr.dictation",
 	"version": "0.2.0",
-	"title": "Voice messages",
+	"title": "Voice dictation",
 	"description": "Dictate with local Silero and Parakeet, without live previews or spoken replies."
 }

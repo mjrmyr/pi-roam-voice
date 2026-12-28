@@ -13,7 +13,7 @@ import styles from "./voice.module.css";
 import type { SetupState } from "./voice-setup.ts";
 
 export default defineFacet((_host, self) => {
-	composerPart(self, { slot: "controls", part: "mjrmyr.voice.microphone", component: VoiceControl });
+	composerPart(self, { slot: "controls", part: "mjrmyr.dictation.microphone", component: VoiceControl });
 });
 function VoiceControl({ where }: ComposerButtonProps) {
 	const me = useMe();
