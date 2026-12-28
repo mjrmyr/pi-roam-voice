@@ -21,23 +21,27 @@ export function whisperWav(pcm: Uint8Array): Buffer {
 	return Buffer.concat([header, pcm]);
 }
 
+export function cleanWhisperTranscript(text: string): string {
+	const nonSpeech = /^(?:blank[ _-]+audio|no[ _-]+speech|silence|cough(?:s|ing)?|(?:background )?noise)$/i;
+	const cleaned = text
+		.replace(/\[[^\]]*\]|\([^)]*\)/g, (cue) => (nonSpeech.test(cue.slice(1, -1).trim()) ? " " : cue))
+		.replace(/\s+/g, " ")
+		.trim();
+	// Ignore acknowledgements and hesitations only when they are the whole result.
+	return /^(?:m+[- ]?h+m+|h+m+|um+|uh+|uh[- ]huh)[.!?,…]*$/i.test(cleaned) ? "" : cleaned;
+}
+
 export async function transcribeWithWhisper(pcm: Uint8Array): Promise<string> {
 	const wav = whisperWav(pcm);
 	const model = process.env.PI_VOICE_WHISPER_MODEL || join(homedir(), ".local/share/whisper.cpp/ggml-base.bin");
 	return new Promise((resolve, reject) => {
 		const whisper = execFile(
 			join(homedir(), ".local/bin/whisper-cli"),
-			["-m", model, "-f", "-", "-ng", "-l", "en", "-otxt", "-of", "-", "-np"],
+			["-m", model, "-f", "-", "-ng", "-l", "en", "-nth", "0.45", "-sns", "-otxt", "-of", "-", "-np"],
 			{ timeout: 60000 },
 			(error, text) => {
 				if (error) reject(new Error("Local Whisper failed"));
-				else
-					resolve(
-						text
-							.trim()
-							.split(/\s*\n\s*/)
-							.join(" "),
-					);
+				else resolve(cleanWhisperTranscript(text));
 			},
 		);
 		whisper.stdin?.on("error", reject).end(wav);

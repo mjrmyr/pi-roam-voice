@@ -12,7 +12,7 @@ import { Speech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
 import { frameSize, SpeechDetector, sampleRate } from "../speech.ts";
 import voice from "../web.tsx";
-import { whisperWav } from "../whisper.ts";
+import { cleanWhisperTranscript, whisperWav } from "../whisper.ts";
 
 const talking = new Float32Array(frameSize).fill(0.1);
 const quiet = new Float32Array(frameSize);
@@ -42,13 +42,23 @@ it("does not transcribe low background noise or isolated bumps", () => {
 	assert.deepEqual(updates, []);
 });
 
+it("ignores a loud burst shorter than a quarter second, even on manual stop", () => {
+	const updates: string[] = [];
+	const detector = new SpeechDetector((_pcm, kind) => updates.push(kind));
+	for (let frame = 0; frame < 7; frame++) detector.append(talking);
+	for (let frame = 0; frame < 63; frame++) detector.append(quiet);
+	for (let frame = 0; frame < 7; frame++) detector.append(talking);
+	detector.finish();
+	assert.deepEqual(updates, []);
+});
+
 it("recognizes short, soft speech and still waits two seconds before sending", () => {
 	const updates: string[] = [];
 	const detector = new SpeechDetector((_pcm, kind) => updates.push(kind));
 	const softSpeech = new Float32Array(frameSize).fill(0.018);
 	const background = new Float32Array(frameSize).fill(0.008);
 	for (let frame = 0; frame < 100; frame++) detector.append(background);
-	for (let frame = 0; frame < 6; frame++) detector.append(softSpeech);
+	for (let frame = 0; frame < 8; frame++) detector.append(softSpeech);
 	for (let frame = 0; frame < 62; frame++) detector.append(background);
 	assert.deepEqual(updates, ["preview"]);
 	detector.append(background);
@@ -86,6 +96,20 @@ it("wraps 16 kHz mono PCM as a WAV without changing its samples", () => {
 	assert.throws(() => whisperWav(Uint8Array.of(1)), /Expected 16-bit mono audio/);
 });
 
+it("filters known Whisper noise markers and standalone fillers without dropping dictated words", () => {
+	for (const noise of ["[BLANK_AUDIO]", "(coughing)\n[Silence]", "[NO_SPEECH]", "Mm-hmm.", "(coughs) Mhm!"])
+		assert.equal(cleanWhisperTranscript(noise), "");
+	assert.equal(
+		cleanWhisperTranscript("  Please [BLANK_AUDIO]\n continue (coughs) today.  "),
+		"Please continue today.",
+	);
+	assert.equal(
+		cleanWhisperTranscript("Mm-hmm, send yes. Keep [draft] (for tomorrow)."),
+		"Mm-hmm, send yes. Keep [draft] (for tomorrow).",
+	);
+	assert.equal(cleanWhisperTranscript("Yes."), "Yes.");
+});
+
 const session = ids.session("session");
 it("keeps listening only in the session created by the first voice message", () =>
 	testVoiceMessages({ workspace: PI_WORKSPACE }));
@@ -110,9 +134,12 @@ it("shows when a browser grants permission but delivers no audio", () =>
 it("loads the worklet during the permission prompt and stops when backgrounded", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "permission"));
 
+it("clears a stale preview without sending when the final transcript is only filler", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "filler"));
+
 async function testVoiceMessages(
 	where: MentionWhere,
-	mode: "send" | "draft" | "no-audio" | "permission" | "phone" | "interrupt" | "refused" = "send",
+	mode: "send" | "draft" | "filler" | "no-audio" | "permission" | "phone" | "interrupt" | "refused" = "send",
 ) {
 	const messages: unknown[] = [];
 	let transcription = 0;
@@ -175,9 +202,18 @@ async function testVoiceMessages(
 				...(fresh ? [] : [agentConversation]),
 				{
 					serve(host) {
-						host.serve(Speech, () => ({ transcribe: async () => `Phrase ${++transcription}` }), {
-							admit: () => constant(allow({})),
-						});
+						host.serve(
+							Speech,
+							() => ({
+								transcribe: async () => {
+									transcription++;
+									return mode === "filler" && transcription > 1
+										? cleanWhisperTranscript("[BLANK_AUDIO] Mm-hmm.")
+										: `Phrase ${transcription}`;
+								},
+							}),
+							{ admit: () => constant(allow({})) },
+						);
 					},
 				},
 			],
@@ -310,6 +346,17 @@ async function testVoiceMessages(
 		feed(quiet, 1);
 		await page.screen.findByRole("button", { name: /Stop listening|Stop dictating/ });
 		assert.ok(!page.screen.queryByText("Starting mic…"));
+		if (mode === "filler") {
+			feed(talking, 25);
+			await waitFor(() => assert.equal(input.textContent, "Phrase 1"));
+			feed(talking, 10);
+			feed(quiet, 63);
+			await waitFor(() => assert.equal(input.textContent, ""));
+			assert.deepEqual(messages, []);
+			assert.ok(!page.screen.queryByRole("alert"));
+			assert.equal(button.getAttribute("aria-pressed"), "true");
+			return;
+		}
 		if (mode === "draft") {
 			feed(talking, 25);
 			feed(quiet, 63);

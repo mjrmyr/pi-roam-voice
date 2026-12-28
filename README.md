@@ -8,6 +8,8 @@ When a voice message is ready to auto-send and Pi is working, the plugin stops t
 
 If the input already has a draft when you turn on the mic, each finished phrase goes at the caret instead. Review the draft and send it yourself. Typed and manually sent messages keep their normal behavior.
 
+The mic waits for about a quarter second of continuous voice activity before starting a phrase, so very short sounds and utterances can be ignored.
+
 The Pi owner can record from a connected device. The device sends 16 kHz mono audio to the Pi server. The server transcribes it without saving audio. Only the text goes to the chat.
 
 ## macOS
@@ -23,6 +25,6 @@ swiftc -O plugins/voice/Transcribe.swift -o ~/.local/bin/km-parakeet
 
 ## Linux
 
-Install a native `whisper-cli` (tested with the whisper.cpp `v1.9.6` tag) at `~/.local/bin/whisper-cli` and the multilingual `ggml-base.bin` model at `~/.local/share/whisper.cpp/ggml-base.bin` for the user running Pi Roam. No container, audio file, or separate speech server is needed. Dictation uses English without auto-detecting the language.
+Install a native `whisper-cli` (tested with the whisper.cpp `v1.9.6` tag) at `~/.local/bin/whisper-cli` and the multilingual `ggml-base.bin` model at `~/.local/share/whisper.cpp/ggml-base.bin` for the user running Pi Roam. No container, audio file, or separate speech server is needed. Dictation uses English without auto-detecting the language. Whisper is tuned to reject audio it classifies as non-speech more readily. Known noise markers such as `[BLANK_AUDIO]` and standalone fillers such as “mm-hmm” are not sent.
 
 To try a different Whisper model, set `PI_VOICE_WHISPER_MODEL` in the Pi Roam server environment to the model's absolute path and restart the server. For English dictation, try `ggml-small.en.bin` and compare transcription accuracy and latency against the default model on the same phrases.

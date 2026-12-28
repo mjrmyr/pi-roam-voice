@@ -161,8 +161,6 @@ function Dictation({ where }: { where: MentionWhere }) {
 					const text = [...parts, phrase].join(" ").trim();
 					if (kind === "segment" && phrase) parts.push(phrase);
 					if (kind === "final") parts = [];
-					if (kind === "final" && !text && pcm.length) setError("Pi received audio, but recognized no words");
-					else if (text) setError("");
 					if (!text && kind !== "final") return;
 					checkComposerVisible();
 					if (insertIntoDraft) {

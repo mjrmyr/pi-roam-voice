@@ -1,6 +1,7 @@
 export const sampleRate = 16000;
 export const frameSize = 512;
-const minimumSpeech = sampleRate * 0.16;
+// Reject short bursts without raising the volume floor for quiet voices.
+const minimumSpeech = sampleRate * 0.25;
 const minimumVolume = 0.012;
 const preRoll = sampleRate * 0.2;
 const pause = sampleRate * 2;
