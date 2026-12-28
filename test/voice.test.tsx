@@ -327,7 +327,7 @@ async function testVoiceMessages(
 		}
 		button.click();
 		await page.screen.findByRole("button", { name: "Cancel microphone startup" });
-		assert.ok(page.screen.getByText("Starting mic…"));
+		assert.ok(!page.screen.queryByText("Starting mic…"));
 		assert.equal(button.querySelector("i"), null);
 		if (mode === "permission") {
 			await waitFor(() => assert.ok(permissionOpened));
@@ -336,7 +336,7 @@ async function testVoiceMessages(
 			setHidden(false);
 			grantPermission();
 			await waitFor(() => assert.ok(processor.onaudioprocess));
-			assert.ok(page.screen.getByText("Starting mic…"));
+			assert.ok(!page.screen.queryByText("Starting mic…"));
 			feed(quiet, 1);
 			await page.screen.findByRole("button", { name: /Stop listening and send/ });
 			setHidden(true);
@@ -357,7 +357,7 @@ async function testVoiceMessages(
 		}
 		feed(quiet, 1);
 		await page.screen.findByRole("button", { name: /Stop listening|Stop dictating/ });
-		assert.ok(!page.screen.queryByText("Starting mic…"));
+		assert.ok(button.querySelector("i"));
 		if (mode === "filler") {
 			feed(talking, 25);
 			await waitFor(() => assert.equal(input.textContent, "Phrase 1"));

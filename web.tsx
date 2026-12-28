@@ -258,7 +258,6 @@ function Dictation({ where }: { where: MentionWhere }) {
 			{hold.kind === "ready" && where.session && resumeIn?.session === where.session && (
 				<ResumeVoice session={where.session} conversation={where.conversation} start={start} />
 			)}
-			{starting && <output className={styles.status}>Starting mic…</output>}
 			{interrupting && <output className={styles.status}>Interrupting Pi…</output>}
 			{error && (
 				<span role="alert" className={styles.error}>

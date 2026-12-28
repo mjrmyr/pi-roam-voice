@@ -2,7 +2,7 @@
 
 Dictate into Pi using speech recognition on the Pi Roam server.
 
-Click the mic in an empty Pi chat. Wait for **Starting mic…** to give way to the waveform before speaking. Words appear in the input as you speak. Editing the text prevents auto-send. Two seconds of quiet send one message and keep the mic on. Click again to send the last phrase and stop. Leaving the chat cancels unsent speech.
+Click the mic in an empty Pi chat. Speak once the mic icon turns into a waveform. Words appear in the input as you speak. Editing the text prevents auto-send. Two seconds of quiet send one message and keep the mic on. Click again to send the last phrase and stop. Leaving the chat cancels unsent speech.
 
 When a voice message is ready to auto-send and Pi is working, the plugin stops the current run, waits for it to stop, then sends the message. It does not interrupt on speech previews. If stopping or sending fails, the dictation goes back into the draft. Stop can also return queued messages to their authors' drafts; it does not undo work Pi already did.
 
