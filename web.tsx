@@ -287,7 +287,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 			)}
 			{needsSetup && confirmSetup && (
 				<div className={styles.setup}>
-					<span>Download about 500 MB once to run Silero + Parakeet on this Pi.</span>
+					<span>Download about 1.1 GB once to run Silero + Parakeet on this Pi.</span>
 					<button type="button" onClick={installVoice}>
 						Install voice models
 					</button>

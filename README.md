@@ -4,11 +4,11 @@ Dictate into Pi using local **Silero VAD** and **Parakeet TDT 0.6B v3**. The plu
 
 ## One-time setup
 
-1. Add this repository as a plugin source in Pi Roam and enable **Voice dictation**. The Pi host needs x64 or arm64 Linux or macOS with `curl` and `tar` (including bzip2 support).
-2. As the Pi owner, click the mic and choose **Install voice models**. Nothing downloads before you confirm. Setup downloads about 500 MB to the Pi host, checks the pinned downloads and runs a local inference check before marking the installation ready. Allow roughly 1.2 GB of free space for setup.
+1. Add this repository as a plugin source in Pi Roam and enable **Voice dictation**. The Pi host needs x64 or arm64 Linux or macOS.
+2. As the Pi owner, click the mic and choose **Install voice models**. Nothing downloads before you confirm. Setup verifies and launches the pinned `pi-speech` helper, which downloads and verifies about 1.1 GB of models. The upstream bundle includes a speech synthesis model that this plugin does not use.
 3. Once the install finishes, click the mic again to start dictating. The models are shared across sessions on that Pi, not across Pis. No `npm ci`, manual model downloads, or separate speech server are needed.
 
-If setup fails, retry from the mic. The composer shows which check failed; native loader details are also in the Pi server log (run `pi-roam paths` to find the state directory).
+The speech helper runs as a separate local process on both platforms. This avoids loading native addons into Pi’s bundled Node on macOS. No separate Node install or changes to macOS security settings are needed.
 
 The runtime and models live under `mjrmyr.pi-roam-voice/` in **this Pi’s cache**, as reported by `pi-roam paths`. If this Pi has no verified models in that location, it offers first-run setup. It does not import models from another cache.
 
@@ -24,7 +24,7 @@ If the input already has a draft when you turn on the mic, each finished phrase 
 
 The Pi owner can record from a connected device. The device sends 16 kHz mono audio to the Pi server. The server transcribes it without saving audio. Only the text goes to the chat.
 
-[Silero VAD](https://github.com/snakers4/silero-vad) is MIT-licensed. [NVIDIA Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is CC BY 4.0, exported to ONNX by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0).
+The helper is [Mario Zechner’s `pi-speech`](https://github.com/badlogic/pi-roam-voice/tree/73ac44f1bdf9a855eb6e578b295ac4129e87b6ff/speech) (`LICENSE.pi-speech`; [upstream third-party notices](https://github.com/badlogic/pi-roam-voice/blob/73ac44f1bdf9a855eb6e578b295ac4129e87b6ff/THIRD-PARTY-NOTICES.md)). It uses MIT-licensed [Silero VAD](https://github.com/snakers4/silero-vad) and CC BY 4.0 [NVIDIA Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3).
 
 ## Development
 

@@ -28,7 +28,6 @@ export default defineFacet((host, self) => {
 			},
 		},
 	});
-	const entry = pluginFile("scripts/silero-parakeet.mjs");
 	const installer = pluginFile("scripts/setup-voice.mjs");
 	let setup: VoiceSetup | undefined;
 	let owner: CacheOwner | undefined;
@@ -71,7 +70,7 @@ export default defineFacet((host, self) => {
 						if (request.command === "cancel") return [];
 						const root = local().root();
 						if (!root) throw new Error("Set up local voice on this Pi first");
-						state.runner = new Recognizer(entry, root);
+						state.runner = new Recognizer(root);
 					}
 					return state.runner.audio(request);
 				},

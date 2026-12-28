@@ -1,4 +1,5 @@
 import { type ChildProcess, execFile } from "node:child_process";
+import { once } from "node:events";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { runtimeReady, runtimeSupported, runtimeVersion } from "./runtime-paths.ts";
@@ -28,7 +29,11 @@ export class VoiceSetup {
 
 	async remove() {
 		this.removed = true;
-		this.child?.kill();
+		if (this.child) {
+			const closed = once(this.child, "close").catch(() => {});
+			this.child.kill();
+			await closed;
+		}
 		await rm(this.cache, { recursive: true, force: true });
 	}
 
@@ -53,8 +58,6 @@ export class VoiceSetup {
 				this.child = undefined;
 				if (this.removed) return;
 				if (error || !this.root()) {
-					const details = stderr.match(/^Voice setup details[\s\S]*$/m)?.[0];
-					if (details) console.error(`[mjrmyr.pi-roam-voice] ${details.slice(0, 4000)}`);
 					const reason = stderr.match(/^Voice setup: (.+)/m)?.[1];
 					this.error = reason
 						? `Voice setup failed: ${reason.slice(0, 250)}`

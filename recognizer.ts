@@ -1,72 +1,192 @@
-import { type ChildProcess, fork } from "node:child_process";
-import { recognizerEnv } from "./runtime-paths.ts";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { executableName } from "./runtime-paths.ts";
+import { frameSize, sampleRate } from "./speech.ts";
+import { cleanTranscript } from "./transcript.ts";
 
 type Audio = { id: string; command: "begin" | "push" | "finish" | "cancel"; pcm: Uint8Array };
-type Reply = { serial: number; texts?: string[]; error?: string };
+// Node's built-in WebSocket accepts request headers as an options object.
+const LocalSocket = WebSocket as unknown as new (
+	url: string,
+	options: { headers: Record<string, string> },
+) => WebSocket;
+
+class Recording {
+	readonly id: string;
+	readonly socket: WebSocket;
+	private failure?: Error;
+	private ready = false;
+	private barrier = false;
+	private pending = 0;
+	private texts: string[] = [];
+	private notify?: () => void;
+
+	constructor(id: string, socket: WebSocket) {
+		this.id = id;
+		this.socket = socket;
+		socket.addEventListener("message", ({ data }) => {
+			try {
+				const message = JSON.parse(String(data));
+				if (message.type === "ready") this.ready = message.sampleRate === sampleRate;
+				if (message.type === "vad") this.barrier = true;
+				if (message.type === "speech_end") this.pending++;
+				if (message.type === "final") {
+					this.pending = Math.max(0, this.pending - 1);
+					const text = cleanTranscript(String(message.text ?? ""));
+					if (text) this.texts.push(text);
+				}
+				if (message.type === "error") this.fail();
+			} catch {
+				this.fail();
+			}
+			this.notify?.();
+		});
+		socket.addEventListener("close", () => this.fail());
+		socket.addEventListener("error", () => this.fail());
+	}
+
+	private fail() {
+		this.failure ??= new Error("Local speech worker disconnected");
+		this.notify?.();
+	}
+
+	close() {
+		this.fail();
+		this.socket.close();
+	}
+
+	private wait(check: () => boolean) {
+		return new Promise<void>((resolve, reject) => {
+			const timeout = setTimeout(() => {
+				this.failure = new Error("Local speech recognition timed out");
+				this.close();
+			}, 15000).unref();
+			this.notify = () => {
+				if (!this.failure && !check()) return;
+				this.notify = undefined;
+				clearTimeout(timeout);
+				if (this.failure) reject(this.failure);
+				else resolve();
+			};
+			this.notify();
+		});
+	}
+
+	start() {
+		return this.wait(() => this.ready);
+	}
+
+	async feed(pcm: Uint8Array, finish: boolean) {
+		if (this.failure) throw this.failure;
+		if (pcm.length > frameSize * 16 || pcm.length % (frameSize * 2) !== 0)
+			throw new Error("Invalid microphone audio batch");
+		if (pcm.length) this.socket.send(Buffer.from(pcm));
+		if (finish) {
+			// /listen has no flush command. End the last utterance with silence, then use
+			// the VAD acknowledgement to know the helper has consumed that audio.
+			this.socket.send(new Uint8Array(sampleRate * 2 * 4));
+			this.socket.send(JSON.stringify({ type: "vad", silence: 2 }));
+			await this.wait(() => this.barrier && this.pending === 0);
+		}
+		return this.texts.splice(0);
+	}
+}
 
 export class Recognizer {
-	private child?: ChildProcess;
+	private child?: ChildProcessWithoutNullStreams;
+	private endpoint?: Promise<{ port: number; token: string }>;
+	private recording?: Recording;
+	private opening?: string;
 	private idle?: ReturnType<typeof setTimeout>;
-	private serial = 0;
-	private waiting = new Map<number, (error?: Error, texts?: string[]) => void>();
-	private readonly entry: string;
+
 	private readonly root: string;
 
-	constructor(entry: string, root: string) {
-		this.entry = entry;
+	constructor(root: string) {
 		this.root = root;
 	}
 
-	stop(error = new Error("Local speech worker stopped")) {
+	stop() {
 		clearTimeout(this.idle);
+		this.opening = undefined;
+		this.recording?.close();
+		this.recording = undefined;
+		this.endpoint = undefined;
 		const child = this.child;
 		this.child = undefined;
-		for (const done of this.waiting.values()) done(error);
-		this.waiting.clear();
-		child?.kill();
+		child?.stdin.end();
 	}
 
 	private start() {
-		const child = fork(this.entry, [this.root], {
-			execArgv: [],
-			env: recognizerEnv(this.root),
-			stdio: ["ignore", "ignore", "inherit", "ipc"],
-			serialization: "advanced",
-		});
+		const token = randomBytes(32).toString("hex");
+		const child = spawn(
+			join(this.root, executableName),
+			["serve", "--with-parent", "--data", join(this.root, "models")],
+			{
+				env: { ...process.env, HOST: "127.0.0.1", PORT: "0", VOICE_TOKEN: token },
+			},
+		);
 		this.child = child;
-		child.on("message", (reply: Reply) => {
-			if (this.child !== child) return;
-			this.waiting.get(reply.serial)?.(reply.error ? new Error(reply.error) : undefined, reply.texts);
-		});
-		const failed = () => {
-			if (this.child === child) this.stop(new Error("Local Silero + Parakeet worker failed to run"));
-		};
-		child.on("error", failed);
-		child.on("exit", failed);
-		child.on("disconnect", failed);
-		return child;
-	}
-
-	async audio(request: Audio): Promise<string[]> {
-		if (!this.child && request.command === "cancel") return [];
-		if (!this.child && request.command !== "begin") throw new Error("Voice recording expired; start it again");
-		if (this.waiting.size >= 16) throw new Error("Local speech recognition fell behind");
-		const child = this.child ?? this.start();
-		clearTimeout(this.idle);
-		this.idle = setTimeout(() => this.stop(), 3 * 60 * 1000).unref();
-		const serial = ++this.serial;
-		return new Promise((resolve, reject) => {
-			const timeout = setTimeout(() => this.stop(new Error("Local speech recognition timed out")), 15000).unref();
-			const done = (error?: Error, texts?: string[]) => {
+		child.stdin.on("error", () => {});
+		child.stderr.resume();
+		return new Promise<{ port: number; token: string }>((resolve, reject) => {
+			const fail = () => {
 				clearTimeout(timeout);
-				this.waiting.delete(serial);
-				if (error) reject(error);
-				else resolve(texts ?? []);
+				if (this.child === child) this.stop();
+				reject(new Error("Local speech helper failed to start"));
 			};
-			this.waiting.set(serial, done);
-			child.send({ ...request, serial }, (error) => {
-				if (error) done(new Error("Could not reach the local speech worker"));
+			const timeout = setTimeout(fail, 10000).unref();
+			child.once("error", fail);
+			child.once("exit", fail);
+			const lines = createInterface({ input: child.stdout });
+			lines.once("line", (line) => {
+				try {
+					const { listening: port } = JSON.parse(line);
+					if (!Number.isInteger(port) || port < 1 || port > 65535) return fail();
+					clearTimeout(timeout);
+					resolve({ port, token });
+				} catch {
+					fail();
+				}
 			});
 		});
+	}
+
+	async audio({ id, command, pcm }: Audio): Promise<string[]> {
+		if (command === "cancel") {
+			if (this.opening === id) this.opening = undefined;
+			if (this.recording?.id === id) {
+				this.recording.close();
+				this.recording = undefined;
+			}
+			return [];
+		}
+		clearTimeout(this.idle);
+		this.idle = setTimeout(() => this.stop(), 3 * 60 * 1000).unref();
+		if (command === "begin") {
+			this.recording?.close();
+			this.opening = id;
+			this.endpoint ??= this.start();
+			const { port, token } = await this.endpoint;
+			if (this.opening !== id) return [];
+			this.opening = undefined;
+			const socket = new LocalSocket(`ws://127.0.0.1:${port}/listen?silence=2`, {
+				headers: { Authorization: `Bearer ${token}` },
+			});
+			this.recording = new Recording(id, socket);
+			await this.recording.start();
+			return [];
+		}
+		const recording = this.recording;
+		if (recording?.id !== id) throw new Error("Voice recording expired; start it again");
+		try {
+			return await recording.feed(pcm, command === "finish");
+		} finally {
+			if (command === "finish") {
+				recording.close();
+				if (this.recording === recording) this.recording = undefined;
+			}
+		}
 	}
 }
