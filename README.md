@@ -49,7 +49,7 @@ node scripts/compare-recognizers.mjs --setup
 node scripts/compare-recognizers.mjs speech.wav short-replies.wav noise.wav
 ```
 
-Setup fetches about 489 MB into the local cache; allow about 1 GB of temporary space for unpacking. Set `PI_VOICE_BENCH_MODELS` to use a different model cache. Inputs are 16 kHz mono PCM WAV clips of at most 30 seconds; convert if needed with `ffmpeg -i recording.m4a -ar 16000 -ac 1 -c:a pcm_s16le speech.wav`.
+Setup fetches about 489 MB into the local cache; allow about 1 GB of temporary space for unpacking. Set `PI_VOICE_BENCH_MODELS` to use a different model cache. Inputs are 16 kHz mono PCM WAV clips of at most 60 seconds; convert if needed with `ffmpeg -i recording.m4a -ar 16000 -ac 1 -c:a pcm_s16le speech.wav`.
 
 Use clips with ordinary speech, short words with two-second gaps, and separate noise-only clips. Compare the transcripts and count false endpoints, false messages (nonempty text on noise), and dropped words. The output shows endpoint offsets on the recording timeline and measured decode time separately. Both detectors use a two-second pause. This is a replay, not live send latency: it excludes the browser, message delivery and preview reuse, and reports Parakeet's one-time model load separately from decoding. Test on your mic before choosing a default.
 

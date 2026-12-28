@@ -128,10 +128,12 @@ function captureEndpoints(wave, vad) {
 }
 
 async function compare(path, { recognizer, vad }) {
-	if (statSync(path).size > 960_256) throw new Error(`${path}: expected a WAV of 30 seconds or less`);
+	const maxSeconds = 60;
+	if (statSync(path).size > sampleRate * 2 * maxSeconds + 4096)
+		throw new Error(`${path}: expected a WAV of ${maxSeconds} seconds or less`);
 	const wave = sherpa.readWave(path);
-	if (!wave?.samples?.length || wave.sampleRate !== sampleRate || wave.samples.length > sampleRate * 30)
-		throw new Error(`${path}: expected a nonempty 16 kHz mono PCM WAV of at most 30 seconds`);
+	if (!wave?.samples?.length || wave.sampleRate !== sampleRate || wave.samples.length > sampleRate * maxSeconds)
+		throw new Error(`${path}: expected a nonempty 16 kHz mono PCM WAV of at most ${maxSeconds} seconds`);
 	const { baseline, candidate, candidateVadMs } = captureEndpoints(wave, vad);
 	const whisper = [];
 	for (const { chunks, endpointMs } of baseline) {
