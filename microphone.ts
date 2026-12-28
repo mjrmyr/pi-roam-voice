@@ -7,6 +7,7 @@ export async function listen(
 	emit: SpeechUpdate,
 	level: (volume: number) => void,
 	failed: (message: string) => void,
+	ready: () => void,
 ) {
 	const context = new AudioContext();
 	let stream: MediaStream | undefined;
@@ -21,6 +22,8 @@ export async function listen(
 	}
 	signal.addEventListener("abort", release, { once: true });
 	void context.resume().catch(() => {});
+	// Prepare the capture code while the browser opens the microphone.
+	const workletLoaded = loadCaptureModule(context);
 	stream = await navigator.mediaDevices.getUserMedia({
 		audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true },
 	});
@@ -38,19 +41,18 @@ export async function listen(
 	const detector = new SpeechDetector(emit);
 	const frames = new SpeechFrames(context.sampleRate, (frame) => level(detector.append(frame)));
 	function receive(input: Float32Array) {
+		if (signal.aborted || input.length === 0) return;
 		if (audioTimeout !== undefined) {
 			clearTimeout(audioTimeout);
 			audioTimeout = undefined;
+			ready();
 		}
 		frames.append(input);
 	}
 	track?.addEventListener("ended", () => failed("Microphone disconnected"), { signal });
-	const stopCapture = await connectCapture(context, input, signal, receive);
-	if (signal.aborted) {
-		stopCapture?.();
-		return;
-	}
-	disconnect = stopCapture;
+	const useWorklet = await workletLoaded;
+	if (signal.aborted) return;
+	disconnect = connectCapture(context, input, useWorklet, receive);
 	if (context.state !== "running") void context.resume().catch(() => {});
 	return () => {
 		release();
@@ -58,22 +60,30 @@ export async function listen(
 	};
 }
 
-async function connectCapture(
+async function loadCaptureModule(context: AudioContext): Promise<boolean> {
+	try {
+		if (!context.audioWorklet) return false;
+		await context.audioWorklet.addModule(captureModulePath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function connectCapture(
 	context: AudioContext,
 	input: MediaStreamAudioSourceNode,
-	signal: AbortSignal,
+	useWorklet: boolean,
 	receive: (samples: Float32Array) => void,
-): Promise<(() => void) | undefined> {
-	if (context.audioWorklet) {
+): () => void {
+	if (useWorklet) {
 		try {
-			await context.audioWorklet.addModule(captureModulePath);
-			if (signal.aborted) return;
 			const capture = new AudioWorkletNode(context, "mjrmyr-voice-capture");
 			capture.port.onmessage = ({ data }: MessageEvent<Float32Array>) => receive(data);
 			input.connect(capture).connect(context.destination);
 			return () => capture.port.close();
 		} catch {
-			if (signal.aborted) return;
+			// Fall back for browsers that cannot create the worklet node.
 		}
 	}
 	const processor = context.createScriptProcessor(2048, 1, 1);

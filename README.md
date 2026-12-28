@@ -2,7 +2,7 @@
 
 Dictate into Pi using speech recognition on the Pi Roam server.
 
-Click the mic in an empty Pi chat. The mic turns into a waveform that follows your voice. Words appear in the input as you speak. Editing the text prevents auto-send. Two seconds of quiet send one message and keep the mic on. Click again to send the last phrase and stop. Leaving the chat cancels unsent speech.
+Click the mic in an empty Pi chat. Wait for **Starting mic…** to give way to the waveform before speaking. Words appear in the input as you speak. Editing the text prevents auto-send. Two seconds of quiet send one message and keep the mic on. Click again to send the last phrase and stop. Leaving the chat cancels unsent speech.
 
 If the input already has a draft when you turn on the mic, each finished phrase goes at the caret instead. Review the draft and send it yourself.
 
@@ -21,4 +21,6 @@ swiftc -O plugins/voice/Transcribe.swift -o ~/.local/bin/km-parakeet
 
 ## Linux
 
-Install a native `whisper-cli` (tested with the whisper.cpp `v1.9.6` tag) at `~/.local/bin/whisper-cli` and the multilingual `ggml-base.bin` model at `~/.local/share/whisper.cpp/ggml-base.bin` for the user running Pi Roam. No container, audio file, or separate speech server is needed.
+Install a native `whisper-cli` (tested with the whisper.cpp `v1.9.6` tag) at `~/.local/bin/whisper-cli` and the multilingual `ggml-base.bin` model at `~/.local/share/whisper.cpp/ggml-base.bin` for the user running Pi Roam. No container, audio file, or separate speech server is needed. Dictation uses English without auto-detecting the language.
+
+To try a different Whisper model, set `PI_VOICE_WHISPER_MODEL` in the Pi Roam server environment to the model's absolute path and restart the server. For English dictation, try `ggml-small.en.bin` and compare transcription accuracy and latency against the default model on the same phrases.

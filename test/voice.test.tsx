@@ -100,7 +100,7 @@ it("inserts dictation at the caret of an existing draft without sending it", () 
 it("shows when a browser grants permission but delivers no audio", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "no-audio"));
 
-it("survives the permission prompt but stops when a recording is backgrounded", () =>
+it("loads the worklet during the permission prompt and stops when backgrounded", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "permission"));
 
 async function testVoiceMessages(
@@ -157,11 +157,21 @@ async function testVoiceMessages(
 		const prototype = Object.getPrototypeOf(button) as HTMLButtonElement;
 		Object.defineProperty(prototype, "getClientRects", { value: () => [{}], configurable: true });
 		let stopped = false;
+		let workletLoading = false;
 		const processor = { onaudioprocess: undefined as undefined | ((event: unknown) => void), connect() {} };
 		const nativeRate = 48000;
 		class AudioInput {
 			readonly sampleRate = nativeRate;
 			readonly state = "running";
+			readonly audioWorklet =
+				mode === "permission"
+					? {
+							async addModule() {
+								workletLoading = true;
+								throw new Error("Test the fallback");
+							},
+						}
+					: undefined;
 			constructor(...options: unknown[]) {
 				assert.equal(options.length, 0);
 			}
@@ -215,15 +225,25 @@ async function testVoiceMessages(
 			document.getSelection()?.collapse(text, 7);
 			document.dispatchEvent(new Event("selectionchange"));
 		}
+		function feed(frame: Float32Array, count: number) {
+			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
+			for (let index = 0; index < count; index++)
+				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => nativeFrame } });
+		}
 		button.click();
+		await page.screen.findByRole("button", { name: "Cancel microphone startup" });
+		assert.ok(page.screen.getByText("Starting mic…"));
+		assert.equal(button.querySelector("i"), null);
 		if (mode === "permission") {
 			await waitFor(() => assert.ok(permissionOpened));
+			assert.equal(workletLoading, true);
 			assert.equal(stopped, false);
 			setHidden(false);
 			grantPermission();
 			await waitFor(() => assert.ok(processor.onaudioprocess));
+			assert.ok(page.screen.getByText("Starting mic…"));
+			feed(quiet, 1);
 			await page.screen.findByRole("button", { name: /Stop listening and send/ });
-			await new Promise((resolve) => setTimeout(resolve, 0));
 			setHidden(true);
 			await waitFor(() =>
 				assert.match(page.screen.getByRole("alert").textContent ?? "", /went into the background/),
@@ -240,11 +260,9 @@ async function testVoiceMessages(
 			assert.deepEqual(messages, []);
 			return;
 		}
-		function feed(frame: Float32Array, count: number) {
-			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
-			for (let index = 0; index < count; index++)
-				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => nativeFrame } });
-		}
+		feed(quiet, 1);
+		await page.screen.findByRole("button", { name: /Stop listening|Stop dictating/ });
+		assert.ok(!page.screen.queryByText("Starting mic…"));
 		if (mode === "draft") {
 			feed(talking, 25);
 			feed(quiet, 63);
@@ -277,8 +295,10 @@ async function testVoiceMessages(
 				assert.equal(unrelatedMic.getAttribute("aria-pressed"), "false");
 				processor.onaudioprocess = undefined;
 				show({ workspace: session, session, conversation: ids.conversation("1") });
-				button = await page.screen.findByRole("button", { name: /Stop listening/ });
+				await page.screen.findByRole("button", { name: "Cancel microphone startup" });
 				await waitFor(() => assert.ok(processor.onaudioprocess));
+				feed(quiet, 1);
+				button = await page.screen.findByRole("button", { name: /Stop listening/ });
 			}
 			assert.equal(button.getAttribute("aria-pressed"), "true");
 		}

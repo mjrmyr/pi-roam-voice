@@ -49,6 +49,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 	const current = useRef<AbortController | undefined>(undefined);
 	const [stop, setStop] = useState<() => void>();
 	const [error, setError] = useState("");
+	const [starting, setStarting] = useState(false);
 	const [dictatingDraft, setDictatingDraft] = useState(false);
 	const [finishing, setFinishing] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
@@ -74,11 +75,13 @@ function Dictation({ where }: { where: MentionWhere }) {
 		const { signal } = controller;
 		signal.addEventListener("abort", () => {
 			setStop(undefined);
+			setStarting(false);
 			setFinishing(false);
 			if (active === controller) active = undefined;
 		});
 
 		setError("");
+		setStarting(true);
 		setDictatingDraft(insertIntoDraft);
 		setStop(() => () => controller.abort());
 		let pending = Promise.resolve();
@@ -166,7 +169,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 			return;
 		}
 		try {
-			const finish = await listen(signal, emit, level, fail);
+			const finish = await listen(signal, emit, level, fail, () => setStarting(false));
 			if (!finish || signal.aborted) return;
 			function stopWhenHidden() {
 				if (document.hidden) fail("Voice stopped because Pi went into the background");
@@ -184,39 +187,39 @@ function Dictation({ where }: { where: MentionWhere }) {
 			fail("Check microphone access");
 		}
 	}
-	const title = stop
-		? dictatingDraft
-			? "Stop dictating into draft"
-			: "Stop listening and send"
-		: "Start listening · auto-send only when the input starts empty";
-	const icon = stop ? (
-		<span className={styles.wave} ref={wave} aria-hidden="true">
-			<i />
-			<i />
-			<i />
-			<i />
-			<i />
-		</span>
-	) : (
-		<svg
-			aria-hidden="true"
-			width="20"
-			height="20"
-			viewBox="0 0 24 24"
-			stroke="currentColor"
-			strokeWidth="1.8"
-			fill="none"
-			strokeLinecap="round"
-		>
-			<rect x="9" y="2" width="6" height="13" rx="3" />
-			<path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3" />
-		</svg>
-	);
+	let title = "Start listening · auto-send only when the input starts empty";
+	if (starting) title = "Cancel microphone startup";
+	else if (stop) title = dictatingDraft ? "Stop dictating into draft" : "Stop listening and send";
+	const icon =
+		stop && !starting ? (
+			<span className={styles.wave} ref={wave} aria-hidden="true">
+				<i />
+				<i />
+				<i />
+				<i />
+				<i />
+			</span>
+		) : (
+			<svg
+				aria-hidden="true"
+				width="20"
+				height="20"
+				viewBox="0 0 24 24"
+				stroke="currentColor"
+				strokeWidth="1.8"
+				fill="none"
+				strokeLinecap="round"
+			>
+				<rect x="9" y="2" width="6" height="13" rx="3" />
+				<path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3" />
+			</svg>
+		);
 	return (
 		<>
 			{hold.kind === "ready" && where.session && resumeIn?.session === where.session && (
 				<ResumeVoice session={where.session} conversation={where.conversation} start={start} />
 			)}
+			{starting && <output className={styles.status}>Starting mic…</output>}
 			{error && (
 				<span role="alert" className={styles.error}>
 					{error}
@@ -231,7 +234,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 				aria-label={title}
 				title={title}
 				disabled={finishing || hold.kind !== "ready"}
-				onClick={stop ?? start}
+				onClick={starting ? () => current.current?.abort() : (stop ?? start)}
 			>
 				{icon}
 			</IconButton>

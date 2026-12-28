@@ -5,6 +5,10 @@
 .microphone[aria-pressed="true"]:hover {
 	background: #9e303a;
 }
+.status {
+	font-size: 12px;
+	white-space: nowrap;
+}
 .error {
 	font-size: 12px;
 	max-width: 16em;
