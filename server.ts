@@ -39,7 +39,6 @@ export default defineFacet((host, self) => {
 				owner ??= new CacheOwner(runtime.value);
 				await owner.remember(context);
 				setup ??= new VoiceSetup(installer, voiceCache(runtime.value.cacheDir));
-				void setup.ready();
 				return { owner, setup };
 			},
 			async (state, reason, context) => {
@@ -63,18 +62,13 @@ export default defineFacet((host, self) => {
 				status: async (_request, context) => {
 					owner ??= new CacheOwner(runtime.value);
 					await owner.remember(context);
-					await local().ready();
 					return local().status();
 				},
-				setup: async () => {
-					await local().ready();
-					return local().setup();
-				},
+				setup: async () => local().setup(),
 				audio: async (request) => {
 					const state = native.value;
 					if (!state.runner) {
 						if (request.command === "cancel") return [];
-						await local().ready();
 						const root = local().root();
 						if (!root) throw new Error("Set up local voice on this Pi first");
 						state.runner = new Recognizer(entry, root);

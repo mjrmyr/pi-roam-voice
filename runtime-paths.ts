@@ -1,5 +1,4 @@
 import { statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const runtimeVersion = "parakeet-v3-silero-sherpa-2.0.4";
@@ -15,10 +14,6 @@ export const modelFiles = [
 
 export function voiceCache(piCacheDir: string) {
 	return join(piCacheDir, "mjrmyr.pi-roam-voice");
-}
-
-export function legacyRuntimeCache() {
-	return join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "pi-roam-voice", runtimeVersion);
 }
 
 export function runtimeReady(root: string) {
