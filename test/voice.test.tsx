@@ -7,7 +7,6 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
-import quoteSelection from "../../quote-selection/web.tsx";
 import { Speech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
 import { frameSize, SpeechDetector, sampleRate } from "../speech.ts";
@@ -134,7 +133,7 @@ it("stops a busy run before sending finalized dictation, without changing typed 
 it("keeps the dictation in the draft if interrupting fails", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "refused"));
 
-it("leaves the mic in the phone composer with Quote Selection enabled", () =>
+it("leaves the mic in the phone composer", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "phone"));
 
 it("inserts dictation at the caret of an existing draft without sending it", () =>
@@ -206,10 +205,7 @@ async function testVoiceMessages(
 				children: [{ workspace: session, kind: ids.kind("pi.sessions.session"), name: "New session" }],
 			},
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
-			facets: [
-				...(mode === "phone" ? [{ name: "mjrmyr.quote-selection", facet: quoteSelection }] : []),
-				{ name: "mjrmyr.voice", facet: voice },
-			],
+			facets: [{ name: "mjrmyr.voice", facet: voice }],
 			serve: [
 				...(fresh ? [] : [agentConversation]),
 				{
