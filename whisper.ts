@@ -32,12 +32,18 @@ export function cleanWhisperTranscript(text: string): string {
 	return /^(?:m+[- ]?h+m+|h+m+|um+|uh+|uh[- ]huh)[.!?,…]*$/i.test(cleaned) ? "" : cleaned;
 }
 
-export async function transcribeWithWhisper(pcm: Uint8Array): Promise<string> {
+export function whisperPaths() {
+	return {
+		cli: join(homedir(), ".local/bin/whisper-cli"),
+		model: process.env.PI_VOICE_WHISPER_MODEL || join(homedir(), ".local/share/whisper.cpp/ggml-base.bin"),
+	};
+}
+
+export async function transcribeWithWhisper(pcm: Uint8Array, { cli, model } = whisperPaths()): Promise<string> {
 	const wav = whisperWav(pcm);
-	const model = process.env.PI_VOICE_WHISPER_MODEL || join(homedir(), ".local/share/whisper.cpp/ggml-base.bin");
 	return new Promise((resolve, reject) => {
 		const whisper = execFile(
-			join(homedir(), ".local/bin/whisper-cli"),
+			cli,
 			["-m", model, "-f", "-", "-ng", "-l", "en", "-nth", "0.45", "-sns", "-otxt", "-of", "-", "-np"],
 			{ timeout: 60000 },
 			(error, text) => {

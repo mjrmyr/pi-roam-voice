@@ -25,7 +25,16 @@ swiftc -O Transcribe.swift -o ~/.local/bin/km-parakeet
 
 ## Linux
 
-Install a native `whisper-cli` (tested with the whisper.cpp `v1.9.6` tag) at `~/.local/bin/whisper-cli` and the multilingual `ggml-base.bin` model at `~/.local/share/whisper.cpp/ggml-base.bin` for the user running Pi Roam. No container, audio file, or separate speech server is needed. Dictation uses English without auto-detecting the language. Whisper is tuned to reject audio it classifies as non-speech more readily. Known noise markers such as `[BLANK_AUDIO]` and standalone fillers such as “mm-hmm” are not sent.
+On the Linux host, run this from the checkout as the **same user that runs Pi Roam** (not with `sudo`). For a fresh install, the host needs Node 26.15.1 or later, `curl`, `tar`, CMake, and a C/C++ toolchain with Make or Ninja. No `npm ci` is needed for setup.
+
+```sh
+node scripts/setup-whisper.mjs          # opt in: install missing files, then check transcription
+node scripts/setup-whisper.mjs --check  # check only, with no downloads
+```
+
+The setup verifies the pinned downloads, builds whisper.cpp `v1.9.6` for the host CPU, and fetches the 148 MB Whisper base model. It checks the recognizer with an in-memory test WAV before publishing any new files. It installs the CLI at `~/.local/bin/whisper-cli` and the model at `~/.local/share/whisper.cpp/ggml-base.bin`, preserving existing files. Enabling the plugin alone does not download anything.
+
+Dictation uses English without auto-detecting the language. Whisper is tuned to reject audio it classifies as non-speech more readily, and known noise markers such as `[BLANK_AUDIO]` and standalone fillers such as “mm-hmm” are not sent. No container, saved audio, or separate speech server is needed.
 
 To try a different Whisper model, set `PI_VOICE_WHISPER_MODEL` in the Pi Roam server environment to the model's absolute path and restart the server. For English dictation, try `ggml-small.en.bin` and compare transcription accuracy and latency against the default model on the same phrases.
 
