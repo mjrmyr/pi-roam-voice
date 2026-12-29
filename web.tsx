@@ -1,78 +1,29 @@
-import { IconButton } from "@earendil-works/elanor-react";
-import {
-	BACKGROUND_CONTEXT,
-	defineFacet,
-	PI_WORKSPACE,
-	type PiRoamPrincipal,
-	type SessionId,
-	uuidv7,
-	withAbortSignal,
-} from "@earendil-works/pi-roam/v1";
-import {
-	Components,
-	componentOf,
-	pageHold,
-	useAction,
-	useHeld,
-	useHost,
-	useLinks,
-	useMe,
-} from "@earendil-works/pi-roam/v1/web";
-import { TitleBarItem, TitleBarView, type TitleBarViewProps } from "@earendil-works/pi-roam/v1/web/chrome";
-import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { Composer, IconButton } from "@earendil-works/elanor-react";
+import { defineFacet, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
+import { type ConversationView, type LiveState, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
+import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceCapture } from "./audio-client.ts";
-import { activeVoiceTarget, sendDictationToOriginalChat, VoiceComposer, type VoiceTarget } from "./composer-target.tsx";
 import { listen } from "./microphone.ts";
 import { LocalSpeech } from "./own.ts";
-import { frameSize, sampleRate, speechEndPauseSeconds } from "./speech.ts";
-import { UtteranceHooks } from "./utterance-routing.ts";
 import styles from "./voice.module.css";
 import type { SetupState } from "./voice-setup.ts";
 
-const MICROPHONE_ITEM = "mjrmyr.pi-roam-voice.microphone";
-
-function VoiceTitleBar({ BuiltIn, ...bar }: TitleBarViewProps) {
-	const microphone = bar.items.find(({ id }) => id === MICROPHONE_ITEM);
-	if (!microphone) return <BuiltIn {...bar} BuiltIn={BuiltIn} />;
-	return (
-		<BuiltIn
-			{...bar}
-			BuiltIn={BuiltIn}
-			items={bar.items.filter((item) => item !== microphone)}
-			account={
-				<>
-					{bar.form === "phone" ? (
-						<span className={styles.phoneMicrophone}>{microphone.node}</span>
-					) : (
-						microphone.node
-					)}
-					{bar.account}
-				</>
-			}
-		/>
-	);
+export default defineFacet((_host, self) => {
+	composerPart(self, { slot: "controls", part: "mjrmyr.pi-roam-voice.microphone", component: VoiceControl });
+});
+function VoiceControl({ where }: ComposerButtonProps) {
+	const me = useMe();
+	const { session, conversation } = where;
+	if (me?.kind !== "person" || !me.owner || !session || !conversation) return null;
+	return <Dictation key={`${session}/${conversation}`} session={session} conversation={conversation} />;
 }
 
-export default defineFacet((_host, self) => {
-	const targets = new Set<VoiceTarget>();
-	self.contribute(Components, [componentOf(TitleBarView, VoiceTitleBar, { replaces: true })]);
-	composerPart(self, {
-		slot: "controls",
-		part: "mjrmyr.pi-roam-voice.target",
-		component: ({ where }) => <VoiceComposer where={where} targets={targets} />,
-	});
-	pageHold(self, function VoicePage() {
-		const me = useMe();
-		return me?.kind === "person" && me.owner ? <Dictation key={me.person} targets={targets} /> : null;
-	});
-});
+type Chat = Required<Pick<ComposerButtonProps["where"], "session" | "conversation">>;
 
-type Draft = ReturnType<VoiceTarget["composer"]["getValue"]>;
-
-function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
-	const host = useHost<PiRoamPrincipal>();
-	const links = useLinks();
+function Dictation(target: Chat) {
+	const composer = Composer.useActions();
 	const hold = useHeld(LocalSpeech, {}, [] as const);
 	const speech = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap: callSpeech } = useAction(speech);
@@ -107,7 +58,15 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 		if (result.kind === "done") setSetup(result.value);
 		else setSetup({ phase: "failed", message: "Could not start local voice setup" });
 	}
+	const conversation = useHeld(AgentConversation, target, [] as const);
+	const feed = conversation.kind === "ready" ? conversation.held : undefined;
+	const { overlap } = useAction(feed);
+	const latest = useRef({ feed, overlap });
+	useLayoutEffect(() => {
+		latest.current = { feed, overlap };
+	}, [feed, overlap]);
 	const wave = useRef<HTMLSpanElement>(null);
+	const button = useRef<HTMLButtonElement>(null);
 	const current = useRef<AbortController | undefined>(undefined);
 	const [stop, setStop] = useState<() => void>();
 	const [error, setError] = useState("");
@@ -115,170 +74,94 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 	const [finishing, setFinishing] = useState(false);
 	const [interrupting, setInterrupting] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
+	function checkComposerVisible() {
+		if (document.hidden) throw new Error("Pi is not visible");
+		if (!button.current?.getClientRects().length) throw new Error("Chat no longer visible");
+		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
+			throw new Error("Switch to Pi to use voice");
+	}
+	function interruptAndSend(text: string): Promise<void> | undefined {
+		const { feed, overlap } = latest.current;
+		const stop = feed?.can.stop?.abort;
+		const send = feed?.can.send?.submit;
+		const view = feed?.can.read?.view.value as ConversationView | null | undefined;
+		const live = view?.docs["pi.live"] as LiveState | undefined;
+		if (!stop || !send || !live?.run) return;
 
+		if (!composer.insert([], { at: { start: 0, end: text.length } })) throw new Error("Check your draft");
+		setInterrupting(true);
+		const requestId = uuidv7();
+		return overlap(async (ctx) => {
+			await stop(ctx);
+			await send({ parts: [text], whenBusy: "steer", to: "agent", requestId }, ctx);
+		})
+			.then((result) => {
+				if (result.kind === "failed") {
+					composer.insert(composer.getValue().length ? `${text}\n\n` : text, { at: { start: 0, end: 0 } });
+					throw new Error(result.error);
+				}
+			})
+			.finally(() => setInterrupting(false));
+	}
 	async function start() {
-		if (!speech || setup?.phase !== "ready" || document.hidden) return;
-		current.current?.abort();
+		if (!speech || setup?.phase !== "ready") return;
+		let draftBeforePhrase = composer.getValue();
 		const controller = new AbortController();
 		current.current = controller;
 		const { signal } = controller;
-		let pending = Promise.resolve();
-		let keepListening = true;
-		let handover: { session?: SessionId; timeout: ReturnType<typeof setTimeout> } | undefined;
-		type PhraseCapture = { phrase?: ReturnType<typeof snapshot> };
-		const firstRecording: PhraseCapture = {};
-		let recording = firstRecording;
-		let expected = snapshot(activeVoiceTarget(targets));
-		const phraseEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
-		let quietFrames = 0;
-		const levels = [0, 0, 0, 0, 0];
-
 		signal.addEventListener("abort", () => {
-			clearTimeout(handover?.timeout);
 			setStop(undefined);
 			setStarting(false);
 			setFinishing(false);
-			if (current.current === controller) current.current = undefined;
 		});
+
 		setError("");
 		setStarting(true);
 		setStop(() => () => controller.abort());
-
+		let pending = Promise.resolve();
 		function fail(message: string) {
 			if (signal.aborted) return;
 			controller.abort();
 			setError(message);
 		}
-
-		function selectedTarget() {
-			const target = activeVoiceTarget(targets);
-			if (handover && handover.session !== undefined && target?.where.session === handover.session) {
-				clearTimeout(handover.timeout);
-				handover = undefined;
-			}
-			return handover ? undefined : target;
-		}
-
-		function snapshot(target: VoiceTarget | undefined) {
-			return { target, where: target?.where, draft: target?.composer.getValue() ?? [] };
-		}
-
-		function captureTarget() {
-			const target = selectedTarget();
-			return target === expected.target ? expected : snapshot(target);
-		}
-
-		function receiveAfterChatSwitch(volume: number): ((text: string) => void) | undefined {
-			let receiveNext: ((text: string) => void) | undefined;
-			if (volume > 0.008) {
-				if (!recording.phrase) recording.phrase = captureTarget();
-				else if (quietFrames >= phraseEndFrames) {
-					const nextPhrase = captureTarget();
-					if (nextPhrase.target !== recording.phrase.target) {
-						const nextRecording = { phrase: nextPhrase };
-						recording = nextRecording;
-						receiveNext = (text) => emit(nextRecording, text);
-					}
-				}
-				quietFrames = 0;
-			} else {
-				quietFrames++;
-			}
+		const levels = [0, 0, 0, 0, 0];
+		function level(volume: number) {
 			levels.shift();
-			levels.push(Math.min(1, Math.max(0, volume - 0.004) * 10));
+			levels.push(Math.min(1, Math.sqrt(Math.max(0, volume - 0.004) * 10)));
 			const bars = wave.current?.querySelectorAll("i");
-			for (const [index, bar] of (bars ?? []).entries()) {
-				bar.style.height = `${4 + 8 * levels[index]}px`;
+			if (!bars) return;
+			for (const [index, bar] of bars.entries()) {
+				bar.style.height = `${3 + 15 * levels[index]}px`;
 			}
-			return receiveNext;
 		}
-
-		function checkDraft(target: VoiceTarget | undefined, previous: Draft) {
-			const draft = target?.composer.getValue() ?? [];
-			if (draft.length !== previous.length || draft.some((part, index) => part !== previous[index]))
-				throw new Error("Draft changed · voice stopped");
-		}
-
-		function emit(source: PhraseCapture, text: string) {
-			const captured = source.phrase ?? (source === recording ? captureTarget() : undefined);
-			delete source.phrase;
-			if (!captured || !text.trim() || handover) return;
-			const { target, draft, where } = captured;
-			const canUsePage = () => !document.hidden && target === selectedTarget();
+		function emit(text: string) {
+			if (!text.trim()) return;
 			pending = pending
 				.then(async () => {
-					if (signal.aborted || document.hidden) return;
-					if (canUsePage()) checkDraft(target, draft);
-					setError("");
-					const routeUtterance =
-						draft.length === 0 ? host.usableRegistry(UtteranceHooks)?.value.router : undefined;
-					if (routeUtterance) {
-						const from = where ?? { workspace: PI_WORKSPACE };
-						const route = await routeUtterance({ text, from, signal }, { host, links, canUsePage });
-						if (signal.aborted || route.kind === "handled") return;
-						if (route.kind === "show-message") {
-							setError(`${route.message} Say the full request again.`);
-							return;
-						}
-					}
-					if (!canUsePage()) {
-						if (!where || draft.length) {
-							setError(
-								draft.length
-									? "The original draft was left unchanged. Return to that chat to dictate again."
-									: "No chat was open when you started speaking. Nothing was sent.",
-							);
-							return;
-						}
-						await host.root(
-							(context) => sendDictationToOriginalChat(where, text, context),
-							withAbortSignal(signal, BACKGROUND_CONTEXT),
-						);
-						return;
-					}
-					checkDraft(target, draft);
-					if (!target || !where) {
-						setError("Open a chat to send dictation.");
-						return;
-					}
-					const { composer } = target;
+					if (signal.aborted) return;
+					checkComposerVisible();
+					const draft = composer.getValue();
+					if (
+						draft.length !== draftBeforePhrase.length ||
+						draft.some((part, index) => part !== draftBeforePhrase[index])
+					)
+						throw new Error("Draft changed · voice stopped");
 					if (!composer.insert(text, { at: "caret", space: true }))
 						throw new Error("Could not insert dictation into the draft");
-					expected = { target, where, draft: [] };
-					if (where.session === undefined && keepListening) {
-						const eventTarget = new window.EventTarget();
-						const opening = {
-							session: undefined as SessionId | undefined,
-							timeout: setTimeout(() => fail("Session did not open · voice stopped"), 15000),
-						};
-						handover = opening;
-						eventTarget.addEventListener(
-							"session",
-							(event) => {
-								opening.session = (event as CustomEvent<SessionId>).detail;
-							},
-							{ signal, once: true },
-						);
-						composer.submit(new CustomEvent("pi:composer-handover", { detail: eventTarget }));
-						return;
-					}
+					draftBeforePhrase = [];
 					const message = composer.getValue();
 					const interrupted =
-						message.length === 1 && typeof message[0] === "string"
-							? target.interruptAndSend(message[0])
-							: undefined;
-					if (!interrupted) {
-						composer.submit();
-						return;
-					}
-					setInterrupting(true);
-					try {
-						await interrupted;
-					} finally {
-						setInterrupting(false);
-					}
+						message.length === 1 && typeof message[0] === "string" ? interruptAndSend(message[0]) : undefined;
+					if (interrupted) await interrupted;
+					else composer.submit();
 				})
-				.catch((reason) => fail(reason instanceof Error ? reason.message : String(reason)));
+				.catch((reason) => fail(reason.message));
+		}
+		try {
+			checkComposerVisible();
+		} catch (reason) {
+			fail(String(reason));
+			return;
 		}
 		try {
 			const id = uuidv7();
@@ -290,11 +173,10 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 					if (result.kind !== "done") throw new Error("Local speech recognition stopped");
 					return result.value;
 				},
-				(text) => emit(firstRecording, text),
+				emit,
 				fail,
-				receiveAfterChatSwitch,
 			);
-			const finish = await listen(signal, capture, fail, () => setStarting(false));
+			const finish = await listen(signal, capture, level, fail, () => setStarting(false));
 			if (!finish || signal.aborted) return;
 			function stopWhenHidden() {
 				if (document.hidden) fail("Voice stopped because Pi went into the background");
@@ -303,7 +185,6 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 			stopWhenHidden();
 			if (signal.aborted) return;
 			setStop(() => () => {
-				keepListening = false;
 				setFinishing(true);
 				void Promise.resolve(finish())
 					.then(() => pending)
@@ -349,62 +230,48 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 		);
 	return (
 		<>
-			<div
-				className={styles.feedback}
-				hidden={
-					!confirmSetup &&
-					!installing &&
-					setup?.phase !== "failed" &&
-					setup?.phase !== "unsupported" &&
-					!interrupting &&
-					!error
+			{needsSetup && confirmSetup && (
+				<div className={styles.setup}>
+					<span>Download about 1.1 GB once to run Silero + Parakeet on this Pi.</span>
+					<button type="button" onClick={installVoice}>
+						Install voice models
+					</button>
+					<button type="button" onClick={() => setConfirmSetup(false)}>
+						Cancel
+					</button>
+				</div>
+			)}
+			{installing && <output className={styles.status}>{setup.message}</output>}
+			{(setup?.phase === "failed" || setup?.phase === "unsupported") && (
+				<span role="alert" className={styles.error}>
+					{setup.message}
+				</span>
+			)}
+			{interrupting && <output className={styles.status}>Interrupting Pi…</output>}
+			{error && (
+				<span role="alert" className={styles.error}>
+					{error}
+				</span>
+			)}
+			<IconButton
+				ref={button}
+				type="button"
+				className={styles.microphone}
+				hierarchy="tertiary"
+				aria-pressed={!!stop}
+				aria-label={title}
+				title={title}
+				disabled={finishing || !speech || (!needsSetup && setup?.phase !== "ready")}
+				onClick={
+					needsSetup
+						? () => setConfirmSetup((open) => !open)
+						: starting
+							? () => current.current?.abort()
+							: (stop ?? start)
 				}
 			>
-				{needsSetup && confirmSetup && (
-					<div className={styles.setup}>
-						<span>Download about 1.1 GB once to run Silero + Parakeet on this Pi.</span>
-						<button type="button" onClick={installVoice}>
-							Install voice models
-						</button>
-						<button type="button" onClick={() => setConfirmSetup(false)}>
-							Cancel
-						</button>
-					</div>
-				)}
-				{installing && <output className={styles.status}>{setup.message}</output>}
-				{(setup?.phase === "failed" || setup?.phase === "unsupported") && (
-					<span role="alert" className={styles.error}>
-						{setup.message}
-					</span>
-				)}
-				{interrupting && <output className={styles.status}>Interrupting Pi…</output>}
-				{error && (
-					<span role="alert" className={styles.error}>
-						{error}
-					</span>
-				)}
-			</div>
-			<TitleBarItem id={MICROPHONE_ITEM}>
-				<IconButton
-					type="button"
-					className={styles.microphone}
-					hierarchy="tertiary"
-					aria-pressed={!!stop}
-					aria-label={title}
-					title={title}
-					disabled={finishing || !speech || (!needsSetup && setup?.phase !== "ready")}
-					onMouseDown={(event) => event.preventDefault()}
-					onClick={
-						needsSetup
-							? () => setConfirmSetup((open) => !open)
-							: starting
-								? () => current.current?.abort()
-								: (stop ?? start)
-					}
-				>
-					{icon}
-				</IconButton>
-			</TitleBarItem>
+				{icon}
+			</IconButton>
 		</>
 	);
 }

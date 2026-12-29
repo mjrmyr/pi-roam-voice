@@ -5,7 +5,7 @@ Dictate into Pi using local **Silero VAD** and **Parakeet TDT 0.6B v3**. The plu
 ## One-time setup
 
 1. Add this repository as a plugin source in Pi Roam and enable **Voice dictation**. The Pi host needs x64 or arm64 Linux or macOS.
-2. As the Pi owner, click the mic and choose **Install voice models**. Nothing downloads before you confirm. Setup verifies and launches the pinned `pi-speech` helper, which downloads and verifies about 1.1 GB of models. The upstream bundle includes a speech synthesis model that this plugin does not use.
+2. As the Pi owner, open a session, click the mic in the composer and choose **Install voice models**. Nothing downloads before you confirm. Setup verifies and launches the pinned `pi-speech` helper, which downloads and verifies about 1.1 GB of models. The upstream bundle includes a speech synthesis model that this plugin does not use.
 3. Once the install finishes, click the mic again to start dictating. The models are shared across sessions on that Pi, not across Pis. No `npm ci`, manual model downloads, or separate speech server are needed.
 
 The speech helper runs as a separate local process on both platforms. This avoids loading native addons into Pi’s bundled Node on macOS. No separate Node install or changes to macOS security settings are needed.
@@ -16,9 +16,7 @@ Uninstall the plugin source **while the plugin is enabled** to remove its cached
 
 ## Dictation
 
-Tap the mic in Pi’s top bar on desktop or mobile. Speak once the icon turns into a waveform. Voice ends each phrase after about 1.25 seconds of silence and keeps the mic on. Tap again to send the last phrase and stop. The mic stays on when you switch sessions. A phrase already in progress stays with the chat it started in; the next phrase uses the new chat. If there was a draft in the original chat, Voice leaves it untouched when you switch. The mic stops if Pi goes into the background.
-
-With Pilot enabled, an utterance such as “Open Homelab” can navigate without posting to a chat. Your next phrase goes to the chat you’re looking at. Voice also works without Pilot.
+Tap the mic in the session composer on desktop or mobile. Speak once the waveform appears. About 1.25 seconds of silence sends the phrase to this chat and keeps the mic on. Tap again to send the last phrase and stop. Leaving the session or putting Pi in the background stops recording and cancels unsent speech.
 
 The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
 
@@ -32,7 +30,7 @@ The helper is [Mario Zechner’s `pi-speech`](https://github.com/badlogic/pi-roa
 
 ## Development
 
-Use Node 26.15.1 or later. The test harness uses Pi Roam 1.11 and applies its composer handover and transcript patches to the local dependency before tests.
+Use Node 26.15.1 or later. The test harness uses Pi Roam 1.11 and applies its transcript patch to the local dependency before tests.
 
 ```sh
 npm ci

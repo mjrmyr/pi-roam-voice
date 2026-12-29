@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { allow, constant, BACKGROUND_CONTEXT as context, defineFacet, PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
+import { allow, constant, BACKGROUND_CONTEXT as context, PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
-import { Components, componentOf } from "@earendil-works/pi-roam/v1/web";
-import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
@@ -15,7 +13,6 @@ import { SpeechFrames } from "../resample.ts";
 import { frameSize, sampleRate, speechEndPauseSeconds } from "../speech.ts";
 import { downloadOf } from "../speech-executables.ts";
 import { cleanTranscript } from "../transcript.ts";
-import { UtteranceHooks } from "../utterance-routing.ts";
 import voice from "../web.tsx";
 
 const talking = new Float32Array(frameSize).fill(0.1);
@@ -44,7 +41,6 @@ it("batches live microphone audio in order and flushes the trailing frames on st
 		},
 		(phrase) => text.push(phrase),
 		assert.fail,
-		() => undefined,
 	);
 	for (let index = 0; index < 9; index++) capture.append(talking);
 	await capture.finish();
@@ -97,8 +93,8 @@ it("filters known noise markers and standalone fillers without dropping dictated
 });
 
 const session = ids.session("session");
-it("keeps listening only in the session created by the first voice message", () =>
-	testVoiceMessages({ workspace: PI_WORKSPACE }));
+it("stops recording when leaving the session and hides the mic outside sessions", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "leave"));
 it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 
@@ -108,19 +104,10 @@ it("stops a busy run before sending finalized dictation, without changing typed 
 it("restores the combined message to the draft if interrupting fails", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "refused"));
 
-it("offers the same top-bar microphone on phones", () =>
+it("leaves the mic in the phone composer", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "phone"));
 
-it("routes finalized speech before sending it", () =>
-	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "route"));
-
-it("sends the next phrase to the new chat after quiet background noise in the old chat", () =>
-	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "switch-after-noise"));
-
-it("sends a phrase still processing to its original chat and the next phrase to the new chat", () =>
-	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "switch-during-processing"));
-
-it("auto-sends dictation at the caret of an existing draft without routing that draft", () =>
+it("auto-sends dictation at the caret of an existing draft", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "draft"));
 
 it("sends a long paste with the dictation through the composer", () =>
@@ -145,9 +132,7 @@ async function testVoiceMessages(
 	where: MentionWhere,
 	mode:
 		| "send"
-		| "route"
-		| "switch-after-noise"
-		| "switch-during-processing"
+		| "leave"
 		| "draft"
 		| "edited"
 		| "paste"
@@ -160,55 +145,23 @@ async function testVoiceMessages(
 		| "setup" = "send",
 ) {
 	const messages: unknown[] = [];
-	const routed: string[] = [];
-	const destinations: string[] = [];
-	const topBar = defineFacet((_host, self) => {
-		self.contribute(Components, [
-			componentOf(TitleBarItem, ({ children }) => <header data-test-title-bar="">{children}</header>),
-		]);
-	});
-	const routingHost = defineFacet((host) => {
-		host.serve(UtteranceHooks, {
-			compose: () => ({
-				async router({ text, from }, { canUsePage }) {
-					const inDestination =
-						mode === "route" ? text !== "Phrase 1" : mode === "switch-during-processing" && text === "Phrase 2";
-					assert.equal(from.workspace, inDestination ? destination : where.workspace);
-					if (mode === "switch-during-processing") assert.equal(canUsePage?.(), inDestination);
-					routed.push(text);
-					if (mode === "route" && text === "Phrase 1") {
-						show({ workspace: destination, session: destination, conversation: ids.conversation("1") });
-						return { kind: "handled" };
-					}
-					if (mode === "route" && text === "Phrase 2") return { kind: "show-message", message: "Which session?" };
-					return { kind: "send" };
-				},
-			}),
-		});
-	});
 	let transcription = 0;
 	let setupCalls = 0;
 	let setupPolls = 0;
 	let audioCalls = 0;
-	const speechEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
-	const fakeSpeechEndFrames = mode === "switch-during-processing" ? speechEndFrames + 32 : speechEndFrames;
 	let quietFrames = 0;
 	let voiced = false;
 	const interrupt = mode === "interrupt" || mode === "refused";
 	const calls: string[] = [];
 	const { promise: stopping, resolve: stoppedRun } = Promise.withResolvers<void>();
-	const fresh = where.session === undefined;
-	const destination = ids.session("destination");
+	const speechEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
 	const agentConversation: StandIn = {
 		session,
 		serve(host) {
 			host.serve(
 				AgentConversation,
 				() => ({
-					view: () =>
-						constant({
-							docs: { "pi.live": interrupt || mode === "switch-during-processing" ? { run: {} } : {} },
-						}),
+					view: () => constant({ docs: { "pi.live": interrupt ? { run: {} } : {} } }),
 					returned: () => constant([]),
 					compact: async () => null,
 					cancelCompaction: async () => null,
@@ -228,7 +181,6 @@ async function testVoiceMessages(
 					},
 					submit: async ({ parts, whenBusy, to }) => {
 						calls.push("send");
-						destinations.push(session);
 						assert.equal(whenBusy, "steer");
 						assert.equal(to, "agent");
 						messages.push(parts);
@@ -250,15 +202,9 @@ async function testVoiceMessages(
 				children: [{ workspace: session, kind: ids.kind("pi.sessions.session"), name: "New session" }],
 			},
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
-			facets: [
-				{ name: "mjrmyr.pi-roam-voice", facet: voice },
-				{ name: "test.top-bar", facet: topBar },
-				...(mode === "route" || mode === "draft" || mode === "switch-during-processing"
-					? [{ name: "test.routing-host", facet: routingHost }]
-					: []),
-			],
+			facets: [{ name: "mjrmyr.pi-roam-voice", facet: voice }],
 			serve: [
-				...(fresh ? [] : [agentConversation]),
+				agentConversation,
 				{
 					serve(host) {
 						host.serve(
@@ -296,10 +242,10 @@ async function testVoiceMessages(
 									}
 									const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
 									for (let offset = 0; offset < pcm.length; offset += frameSize * 2) {
-										if (Math.abs(view.getInt16(offset, true)) > 500) {
+										if (view.getInt16(offset, true)) {
 											voiced = true;
 											quietFrames = 0;
-										} else if (voiced && ++quietFrames >= fakeSpeechEndFrames) final();
+										} else if (voiced && ++quietFrames >= speechEndFrames) final();
 									}
 									if (command === "finish") final();
 									return texts;
@@ -313,30 +259,19 @@ async function testVoiceMessages(
 		},
 		context,
 	);
-	const composerRects = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getClientRects");
-	Object.defineProperty(HTMLElement.prototype, "getClientRects", {
-		configurable: true,
-		value(this: HTMLElement) {
-			return this.matches("[data-composer-field]") ? [{}] : Element.prototype.getClientRects.call(this);
-		},
-	});
-	function show(target: MentionWhere) {
-		page.render(
-			<div data-test-workspace={target.workspace}>
+	try {
+		function show(target: MentionWhere) {
+			page.render(
 				<Composer
 					key={target.workspace}
 					draft={target.workspace}
-					send={async (parts, _how, _context, handOver) => {
-						destinations.push(target.workspace);
+					send={async (parts) => {
 						messages.push(parts);
-						if (!target.session) handOver?.(session);
 					}}
 					where={target}
-				/>
-			</div>,
-		);
-	}
-	try {
+				/>,
+			);
+		}
 		show(where);
 		if (mode === "setup") {
 			const setup = await page.screen.findByRole("button", { name: "Set up local voice" });
@@ -351,12 +286,10 @@ async function testVoiceMessages(
 			return;
 		}
 		const button = await page.screen.findByRole("button", { name: /Start listening/ });
-		if (mode === "phone") {
-			assert.ok(button.closest("[data-test-title-bar]"));
-			assert.equal(page.screen.getAllByRole("button", { name: /Start listening/ }).length, 1);
-		}
+		if (mode === "phone") assert.equal(page.screen.queryByRole("button", { name: "More" }), null);
+		const prototype = Object.getPrototypeOf(button) as HTMLButtonElement;
+		Object.defineProperty(prototype, "getClientRects", { value: () => [{}], configurable: true });
 		let stopped = false;
-		let microphoneOpens = 0;
 		let workletLoading = false;
 		const processor = { onaudioprocess: undefined as undefined | ((event: unknown) => void), connect() {} };
 		const nativeRate = 48000;
@@ -397,7 +330,6 @@ async function testVoiceMessages(
 		Object.defineProperty(navigator, "mediaDevices", {
 			value: {
 				getUserMedia: async () => {
-					microphoneOpens++;
 					if (mode === "permission") {
 						setHidden(true);
 						permissionOpened = true;
@@ -481,77 +413,6 @@ async function testVoiceMessages(
 			assert.equal(button.getAttribute("aria-pressed"), "true");
 			return;
 		}
-		if (mode === "switch-after-noise") {
-			const backgroundNoise = new Float32Array(frameSize).fill(0.01);
-			feed(backgroundNoise, 8);
-			feed(quiet, speechEndFrames);
-			assert.deepEqual(messages, []);
-
-			show({ workspace: destination, session: destination, conversation: ids.conversation("1") });
-			await waitFor(() =>
-				assert.equal(
-					document.querySelector("[data-test-workspace]")?.getAttribute("data-test-workspace"),
-					destination,
-				),
-			);
-			feed(talking, 25);
-			feed(quiet, 71);
-			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"]]));
-			assert.deepEqual(destinations, [destination]);
-			assert.equal(microphoneOpens, 1);
-			assert.equal(page.screen.queryByRole("alert"), null);
-			return;
-		}
-		if (mode === "switch-during-processing") {
-			feed(talking, 25);
-			feed(quiet, speechEndFrames - 12);
-			show({ workspace: destination, session: destination, conversation: ids.conversation("1") });
-			await waitFor(() =>
-				assert.equal(
-					document.querySelector("[data-test-workspace]")?.getAttribute("data-test-workspace"),
-					destination,
-				),
-			);
-			feed(quiet, 12);
-			assert.deepEqual(messages, []);
-			feed(talking, 25);
-			feed(quiet, fakeSpeechEndFrames + 8);
-			await waitFor(() => assert.deepEqual(calls, ["stop"]));
-			assert.deepEqual(messages, []);
-			stoppedRun();
-			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"], ["Phrase 2"]]));
-			assert.deepEqual(calls, ["stop", "send"]);
-			assert.deepEqual(destinations, [session, destination]);
-			assert.deepEqual(routed, ["Phrase 1", "Phrase 2"]);
-			assert.equal(microphoneOpens, 1);
-			assert.equal(page.screen.queryByRole("alert"), null);
-			return;
-		}
-		if (mode === "route") {
-			feed(talking, 25);
-			feed(quiet, 71);
-			await waitFor(() => assert.deepEqual(routed, ["Phrase 1"]));
-			assert.equal(input.textContent, "");
-			assert.deepEqual(messages, []);
-
-			feed(talking, 25);
-			feed(quiet, 71);
-			await waitFor(() => assert.match(page.screen.getByRole("alert").textContent ?? "", /Which session/));
-			assert.equal(input.textContent, "");
-			assert.deepEqual(messages, []);
-
-			feed(talking, 25);
-			feed(quiet, 71);
-			await waitFor(() => assert.deepEqual(messages, [["Phrase 3"]]));
-			assert.deepEqual(routed, ["Phrase 1", "Phrase 2", "Phrase 3"]);
-			assert.deepEqual(destinations, [destination]);
-			assert.equal(microphoneOpens, 1);
-			assert.equal(button.getAttribute("aria-pressed"), "true");
-
-			assert.equal(button.getAttribute("aria-pressed"), "true");
-			assert.deepEqual(page.errors, []);
-			return;
-		}
 		if (mode === "draft") {
 			feed(talking, 25);
 			feed(quiet, 71);
@@ -561,7 +422,6 @@ async function testVoiceMessages(
 			feed(talking, 20);
 			button.click();
 			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"], ["Phrase 2"]]));
-			assert.deepEqual(routed, ["Phrase 2"]);
 			await waitFor(() => assert.equal(button.getAttribute("aria-pressed"), "false"));
 			assert.deepEqual(page.errors, []);
 			return;
@@ -616,34 +476,23 @@ async function testVoiceMessages(
 			feed(talking, 25);
 			const wave = button.querySelector("span[aria-hidden=true]");
 			const bar = wave?.querySelector("i");
-			assert.ok(bar && Number.parseFloat(bar.style.height) > 4);
+			assert.ok(bar && Number.parseFloat(bar.style.height) > 10);
 			assert.equal(input.textContent, "");
 			feed(quiet, speechEndFrames - 1);
-			assert.equal(bar.style.height, "4px");
+			assert.equal(bar.style.height, "3px");
 			assert.equal(messages.length, phrase - 1);
 			feed(quiet, 9);
-			await waitFor(
-				() =>
-					assert.equal(
-						messages.length,
-						phrase,
-						page.screen.queryByRole("alert")?.textContent ?? `Phrase ${phrase} did not send`,
-					),
-				{ timeout: 1500 },
-			);
-			if (fresh && phrase === 1) {
-				const unrelated = ids.session("unrelated");
-				show({ workspace: unrelated, session: unrelated, conversation: ids.conversation("1") });
-				assert.equal(button.getAttribute("aria-pressed"), "true");
-				show({ workspace: session, session, conversation: ids.conversation("1") });
-				await waitFor(() =>
-					assert.equal(
-						document.querySelector("[data-test-workspace]")?.getAttribute("data-test-workspace"),
-						session,
-					),
-				);
-				assert.equal(microphoneOpens, 1);
-				assert.equal(stopped, false);
+			await waitFor(() => assert.equal(messages.length, phrase));
+			if (mode === "leave") {
+				feed(talking, 20);
+				show({ workspace: PI_WORKSPACE });
+				await waitFor(() => assert.equal(stopped, true));
+				assert.equal(page.screen.queryByRole("button", { name: /listening|microphone|local voice/i }), null);
+				show(where);
+				const mic = await page.screen.findByRole("button", { name: /Start listening/ });
+				assert.equal(mic.getAttribute("aria-pressed"), "false");
+				assert.deepEqual(messages, [["Phrase 1"]]);
+				return;
 			}
 			assert.equal(button.getAttribute("aria-pressed"), "true");
 		}
@@ -657,8 +506,6 @@ async function testVoiceMessages(
 		stoppedRun();
 		Reflect.deleteProperty(document, "hidden");
 		Reflect.deleteProperty(globalThis, "AudioContext");
-		if (composerRects) Object.defineProperty(HTMLElement.prototype, "getClientRects", composerRects);
-		else Reflect.deleteProperty(HTMLElement.prototype, "getClientRects");
 		await page.close(context);
 	}
 }
