@@ -266,7 +266,6 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 			<IconButton
 				ref={button}
 				type="button"
-				className={styles.microphone}
 				density="default"
 				hierarchy="tertiary"
 				aria-pressed={!!stop}

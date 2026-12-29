@@ -1,10 +1,3 @@
-.microphone[aria-pressed="true"] {
-	color: #fff;
-	background: #b73944;
-}
-.microphone[aria-pressed="true"]:hover {
-	background: #9e303a;
-}
 .status {
 	font-size: 12px;
 	white-space: nowrap;
@@ -19,6 +12,7 @@
 	align-items: center;
 	gap: 2px;
 	height: 20px;
+	color: var(--semantic-color-icon-information);
 }
 .wave i {
 	width: 2px;
