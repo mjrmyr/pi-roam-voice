@@ -7,6 +7,8 @@ import { frameSize, sampleRate } from "./speech.ts";
 import { cleanTranscript } from "./transcript.ts";
 
 type Audio = { id: string; command: "begin" | "push" | "finish" | "cancel"; pcm: Uint8Array };
+
+const END_OF_SPEECH_SECONDS = 1.5;
 // Node's built-in WebSocket accepts request headers as an options object.
 const LocalSocket = WebSocket as unknown as new (
 	url: string,
@@ -87,7 +89,7 @@ class Recording {
 			// /listen has no flush command. End the last utterance with silence, then use
 			// the VAD acknowledgement to know the helper has consumed that audio.
 			this.socket.send(new Uint8Array(sampleRate * 2 * 4));
-			this.socket.send(JSON.stringify({ type: "vad", silence: 2 }));
+			this.socket.send(JSON.stringify({ type: "vad", silence: END_OF_SPEECH_SECONDS }));
 			await this.wait(() => this.barrier && this.pending === 0);
 		}
 		return this.texts.splice(0);
@@ -171,7 +173,7 @@ export class Recognizer {
 			const { port, token } = await this.endpoint;
 			if (this.opening !== id) return [];
 			this.opening = undefined;
-			const socket = new LocalSocket(`ws://127.0.0.1:${port}/listen?silence=2`, {
+			const socket = new LocalSocket(`ws://127.0.0.1:${port}/listen?silence=${END_OF_SPEECH_SECONDS}`, {
 				headers: { Authorization: `Bearer ${token}` },
 			});
 			this.recording = new Recording(id, socket);
