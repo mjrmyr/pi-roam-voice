@@ -1,5 +1,13 @@
 import { IconButton } from "@earendil-works/elanor-react";
-import { defineFacet, PI_WORKSPACE, type PiRoamPrincipal, type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	defineFacet,
+	PI_WORKSPACE,
+	type PiRoamPrincipal,
+	type SessionId,
+	uuidv7,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
 import {
 	Components,
 	componentOf,
@@ -14,7 +22,7 @@ import { TitleBarItem, TitleBarView, type TitleBarViewProps } from "@earendil-wo
 import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceCapture } from "./audio-client.ts";
-import { activeVoiceTarget, VoiceComposer, type VoiceTarget } from "./composer-target.tsx";
+import { activeVoiceTarget, sendDictationToOriginalChat, VoiceComposer, type VoiceTarget } from "./composer-target.tsx";
 import { listen } from "./microphone.ts";
 import { LocalSpeech } from "./own.ts";
 import { frameSize, sampleRate, speechEndPauseSeconds } from "./speech.ts";
@@ -117,7 +125,9 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 		let pending = Promise.resolve();
 		let keepListening = true;
 		let handover: { session?: SessionId; timeout: ReturnType<typeof setTimeout> } | undefined;
-		let phrase: { target: VoiceTarget | undefined; draft: Draft } | undefined;
+		type PhraseCapture = { phrase?: ReturnType<typeof snapshot> };
+		const firstRecording: PhraseCapture = {};
+		let recording = firstRecording;
 		let expected = snapshot(activeVoiceTarget(targets));
 		const phraseEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
 		let quietFrames = 0;
@@ -150,7 +160,7 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 		}
 
 		function snapshot(target: VoiceTarget | undefined) {
-			return { target, draft: target?.composer.getValue() ?? [] };
+			return { target, where: target?.where, draft: target?.composer.getValue() ?? [] };
 		}
 
 		function captureTarget() {
@@ -158,15 +168,16 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 			return target === expected.target ? expected : snapshot(target);
 		}
 
-		function levelStartsNewChatPhrase(volume: number): boolean {
-			let startsNewChatPhrase = false;
+		function receiveAfterChatSwitch(volume: number): ((text: string) => void) | undefined {
+			let receiveNext: ((text: string) => void) | undefined;
 			if (volume > 0.008) {
-				if (!phrase) phrase = captureTarget();
+				if (!recording.phrase) recording.phrase = captureTarget();
 				else if (quietFrames >= phraseEndFrames) {
 					const nextPhrase = captureTarget();
-					if (nextPhrase.target !== phrase.target) {
-						phrase = nextPhrase;
-						startsNewChatPhrase = true;
+					if (nextPhrase.target !== recording.phrase.target) {
+						const nextRecording = { phrase: nextPhrase };
+						recording = nextRecording;
+						receiveNext = (text) => emit(nextRecording, text);
 					}
 				}
 				quietFrames = 0;
@@ -179,13 +190,7 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 			for (const [index, bar] of (bars ?? []).entries()) {
 				bar.style.height = `${4 + 8 * levels[index]}px`;
 			}
-			return startsNewChatPhrase;
-		}
-
-		function stillSelected(target: VoiceTarget | undefined) {
-			if (target === selectedTarget()) return true;
-			setError("Chat changed. Say that again.");
-			return false;
+			return receiveNext;
 		}
 
 		function checkDraft(target: VoiceTarget | undefined, previous: Draft) {
@@ -194,36 +199,52 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 				throw new Error("Draft changed · voice stopped");
 		}
 
-		function emit(text: string) {
-			const { target, draft } = phrase ?? captureTarget();
-			phrase = undefined;
-			if (!text.trim() || handover) return;
+		function emit(source: PhraseCapture, text: string) {
+			const captured = source.phrase ?? (source === recording ? captureTarget() : undefined);
+			delete source.phrase;
+			if (!captured || !text.trim() || handover) return;
+			const { target, draft, where } = captured;
+			const canUsePage = () => !document.hidden && target === selectedTarget();
 			pending = pending
 				.then(async () => {
-					if (signal.aborted || document.hidden || !stillSelected(target)) return;
-					checkDraft(target, draft);
+					if (signal.aborted || document.hidden) return;
+					if (canUsePage()) checkDraft(target, draft);
 					setError("");
 					const routeUtterance =
 						draft.length === 0 ? host.usableRegistry(UtteranceHooks)?.value.router : undefined;
 					if (routeUtterance) {
-						const from = target?.where ?? { workspace: PI_WORKSPACE };
-						const route = await routeUtterance({ text, from, signal }, { host, links });
+						const from = where ?? { workspace: PI_WORKSPACE };
+						const route = await routeUtterance({ text, from, signal }, { host, links, canUsePage });
 						if (signal.aborted || route.kind === "handled") return;
 						if (route.kind === "show-message") {
 							setError(`${route.message} Say the full request again.`);
 							return;
 						}
-						if (!stillSelected(target)) return;
-						checkDraft(target, draft);
 					}
-					if (!target) {
+					if (!canUsePage()) {
+						if (!where || draft.length) {
+							setError(
+								draft.length
+									? "The original draft was left unchanged. Return to that chat to dictate again."
+									: "No chat was open when you started speaking. Nothing was sent.",
+							);
+							return;
+						}
+						await host.root(
+							(context) => sendDictationToOriginalChat(where, text, context),
+							withAbortSignal(signal, BACKGROUND_CONTEXT),
+						);
+						return;
+					}
+					checkDraft(target, draft);
+					if (!target || !where) {
 						setError("Open a chat to send dictation.");
 						return;
 					}
-					const { composer, where } = target;
+					const { composer } = target;
 					if (!composer.insert(text, { at: "caret", space: true }))
 						throw new Error("Could not insert dictation into the draft");
-					expected = { target, draft: [] };
+					expected = { target, where, draft: [] };
 					if (where.session === undefined && keepListening) {
 						const eventTarget = new window.EventTarget();
 						const opening = {
@@ -269,9 +290,9 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 					if (result.kind !== "done") throw new Error("Local speech recognition stopped");
 					return result.value;
 				},
-				emit,
+				(text) => emit(firstRecording, text),
 				fail,
-				levelStartsNewChatPhrase,
+				receiveAfterChatSwitch,
 			);
 			const finish = await listen(signal, capture, fail, () => setStarting(false));
 			if (!finish || signal.aborted) return;

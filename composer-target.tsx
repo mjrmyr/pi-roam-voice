@@ -1,5 +1,5 @@
 import { Composer } from "@earendil-works/elanor-react";
-import { uuidv7 } from "@earendil-works/pi-roam/v1";
+import { type Ctx, uuidv7, withTicks } from "@earendil-works/pi-roam/v1";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { type ConversationView, type LiveState, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
@@ -13,6 +13,23 @@ export type VoiceTarget = {
 	readonly composer: ComposerActions;
 	interruptAndSend(text: string): Promise<void> | undefined;
 };
+
+export async function sendDictationToOriginalChat(where: MentionWhere, text: string, context: Ctx): Promise<void> {
+	const { session, conversation } = where;
+	if (!session || !conversation) throw new Error("The original chat was not open yet. Nothing was sent.");
+	const feed = await context.get(AgentConversation, { session, conversation });
+	const read = withTicks(feed, "read");
+	const send = withTicks(feed, "send");
+	if (!read || !send) throw new Error("The original chat is no longer available for dictation. Nothing was sent.");
+	const state = await read.view.watch(context);
+	const live = (state.value as ConversationView | null)?.docs["pi.live"] as LiveState | undefined;
+	await state.stop();
+	const stop = withTicks(feed, "stop");
+	context.abortSignal?.throwIfAborted();
+	if (live?.run && stop) await stop.abort(context);
+	context.abortSignal?.throwIfAborted();
+	await send.submit({ parts: [text], whenBusy: "steer", to: "agent", requestId: uuidv7() }, context);
+}
 
 export function activeVoiceTarget(targets: ReadonlySet<VoiceTarget>): VoiceTarget | undefined {
 	const focusedPane = document.querySelector("[data-pane-group][data-focused]");

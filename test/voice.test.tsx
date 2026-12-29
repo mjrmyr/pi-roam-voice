@@ -44,7 +44,7 @@ it("batches live microphone audio in order and flushes the trailing frames on st
 		},
 		(phrase) => text.push(phrase),
 		assert.fail,
-		() => false,
+		() => undefined,
 	);
 	for (let index = 0; index < 9; index++) capture.append(talking);
 	await capture.finish();
@@ -115,6 +115,9 @@ it("routes finalized speech before sending it", () =>
 it("sends the next phrase to the new chat after quiet background noise in the old chat", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "switch-after-noise"));
 
+it("sends a phrase still processing to its original chat and the next phrase to the new chat", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "switch-during-processing"));
+
 it("auto-sends dictation at the caret of an existing draft without routing that draft", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "draft"));
 
@@ -142,6 +145,7 @@ async function testVoiceMessages(
 		| "send"
 		| "route"
 		| "switch-after-noise"
+		| "switch-during-processing"
 		| "draft"
 		| "edited"
 		| "paste"
@@ -164,8 +168,11 @@ async function testVoiceMessages(
 	const routingHost = defineFacet((host) => {
 		host.serve(UtteranceHooks, {
 			compose: () => ({
-				async router({ text, from }) {
-					assert.equal(from.workspace, mode === "route" && text !== "Phrase 1" ? destination : where.workspace);
+				async router({ text, from }, { canUsePage }) {
+					const inDestination =
+						mode === "route" ? text !== "Phrase 1" : mode === "switch-during-processing" && text === "Phrase 2";
+					assert.equal(from.workspace, inDestination ? destination : where.workspace);
+					if (mode === "switch-during-processing") assert.equal(canUsePage?.(), inDestination);
 					routed.push(text);
 					if (mode === "route" && text === "Phrase 1") {
 						show({ workspace: destination, session: destination, conversation: ids.conversation("1") });
@@ -182,6 +189,7 @@ async function testVoiceMessages(
 	let setupPolls = 0;
 	let audioCalls = 0;
 	const speechEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
+	const fakeSpeechEndFrames = mode === "switch-during-processing" ? speechEndFrames + 32 : speechEndFrames;
 	let quietFrames = 0;
 	let voiced = false;
 	const interrupt = mode === "interrupt" || mode === "refused";
@@ -195,7 +203,10 @@ async function testVoiceMessages(
 			host.serve(
 				AgentConversation,
 				() => ({
-					view: () => constant({ docs: { "pi.live": interrupt ? { run: {} } : {} } }),
+					view: () =>
+						constant({
+							docs: { "pi.live": interrupt || mode === "switch-during-processing" ? { run: {} } : {} },
+						}),
 					returned: () => constant([]),
 					compact: async () => null,
 					cancelCompaction: async () => null,
@@ -215,6 +226,7 @@ async function testVoiceMessages(
 					},
 					submit: async ({ parts, whenBusy, to }) => {
 						calls.push("send");
+						destinations.push(session);
 						assert.equal(whenBusy, "steer");
 						assert.equal(to, "agent");
 						messages.push(parts);
@@ -239,7 +251,9 @@ async function testVoiceMessages(
 			facets: [
 				{ name: "mjrmyr.pi-roam-voice", facet: voice },
 				{ name: "test.top-bar", facet: topBar },
-				...(mode === "route" || mode === "draft" ? [{ name: "test.routing-host", facet: routingHost }] : []),
+				...(mode === "route" || mode === "draft" || mode === "switch-during-processing"
+					? [{ name: "test.routing-host", facet: routingHost }]
+					: []),
 			],
 			serve: [
 				...(fresh ? [] : [agentConversation]),
@@ -283,7 +297,7 @@ async function testVoiceMessages(
 										if (Math.abs(view.getInt16(offset, true)) > 500) {
 											voiced = true;
 											quietFrames = 0;
-										} else if (voiced && ++quietFrames >= speechEndFrames) final();
+										} else if (voiced && ++quietFrames >= fakeSpeechEndFrames) final();
 									}
 									if (command === "finish") final();
 									return texts;
@@ -486,6 +500,31 @@ async function testVoiceMessages(
 			assert.equal(page.screen.queryByRole("alert"), null);
 			return;
 		}
+		if (mode === "switch-during-processing") {
+			feed(talking, 25);
+			feed(quiet, speechEndFrames - 12);
+			show({ workspace: destination, session: destination, conversation: ids.conversation("1") });
+			await waitFor(() =>
+				assert.equal(
+					document.querySelector("[data-test-workspace]")?.getAttribute("data-test-workspace"),
+					destination,
+				),
+			);
+			feed(quiet, 12);
+			assert.deepEqual(messages, []);
+			feed(talking, 25);
+			feed(quiet, fakeSpeechEndFrames + 8);
+			await waitFor(() => assert.deepEqual(calls, ["stop"]));
+			assert.deepEqual(messages, []);
+			stoppedRun();
+			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"], ["Phrase 2"]]));
+			assert.deepEqual(calls, ["stop", "send"]);
+			assert.deepEqual(destinations, [session, destination]);
+			assert.deepEqual(routed, ["Phrase 1", "Phrase 2"]);
+			assert.equal(microphoneOpens, 1);
+			assert.equal(page.screen.queryByRole("alert"), null);
+			return;
+		}
 		if (mode === "route") {
 			feed(talking, 25);
 			feed(quiet, 71);
@@ -507,18 +546,6 @@ async function testVoiceMessages(
 			assert.equal(microphoneOpens, 1);
 			assert.equal(button.getAttribute("aria-pressed"), "true");
 
-			feed(talking, 25);
-			show(where);
-			await waitFor(() =>
-				assert.equal(
-					document.querySelector("[data-test-workspace]")?.getAttribute("data-test-workspace"),
-					where.workspace,
-				),
-			);
-			feed(quiet, 71);
-			await waitFor(() => assert.match(page.screen.getByRole("alert").textContent ?? "", /Chat changed/));
-			assert.deepEqual(messages, [["Phrase 3"]]);
-			assert.deepEqual(routed, ["Phrase 1", "Phrase 2", "Phrase 3"]);
 			assert.equal(button.getAttribute("aria-pressed"), "true");
 			assert.deepEqual(page.errors, []);
 			return;

@@ -9,7 +9,11 @@ export type UtteranceResult =
 
 export type UtteranceRouter = (
 	utterance: { readonly text: string; readonly from: MentionWhere; readonly signal: AbortSignal },
-	page: { readonly host: Pick<Host<PiRoamPrincipal>, "root">; readonly links: Links },
+	page: {
+		readonly host: Pick<Host<PiRoamPrincipal>, "root">;
+		readonly links: Links;
+		readonly canUsePage?: () => boolean;
+	},
 ) => Promise<UtteranceResult>;
 
 export type UtteranceHook = {
