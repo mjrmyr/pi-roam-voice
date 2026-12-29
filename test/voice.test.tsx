@@ -176,6 +176,7 @@ async function testVoiceMessages(
 	let setupCalls = 0;
 	let setupPolls = 0;
 	let audioCalls = 0;
+	const speechEndFrames = Math.ceil((1.25 * sampleRate) / frameSize);
 	let quietFrames = 0;
 	let voiced = false;
 	const interrupt = mode === "interrupt" || mode === "refused";
@@ -277,7 +278,7 @@ async function testVoiceMessages(
 										if (view.getInt16(offset, true)) {
 											voiced = true;
 											quietFrames = 0;
-										} else if (voiced && ++quietFrames >= 63) final();
+										} else if (voiced && ++quietFrames >= speechEndFrames) final();
 									}
 									if (command === "finish") final();
 									return texts;
@@ -562,7 +563,7 @@ async function testVoiceMessages(
 			const bar = wave?.querySelector("i");
 			assert.ok(bar && Number.parseFloat(bar.style.height) > 4);
 			assert.equal(input.textContent, "");
-			feed(quiet, 62);
+			feed(quiet, speechEndFrames - 1);
 			assert.equal(bar.style.height, "4px");
 			assert.equal(messages.length, phrase - 1);
 			feed(quiet, 9);

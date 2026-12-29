@@ -8,7 +8,7 @@ import { cleanTranscript } from "./transcript.ts";
 
 type Audio = { id: string; command: "begin" | "push" | "finish" | "cancel"; pcm: Uint8Array };
 
-const END_OF_SPEECH_SECONDS = 1.5;
+const END_OF_SPEECH_SECONDS = 1;
 // Node's built-in WebSocket accepts request headers as an options object.
 const LocalSocket = WebSocket as unknown as new (
 	url: string,

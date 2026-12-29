@@ -16,7 +16,7 @@ Uninstall the plugin source **while the plugin is enabled** to remove its cached
 
 ## Dictation
 
-Tap the mic in Pi’s top bar on desktop or mobile. Speak once the icon turns into a waveform. Voice uses a 1.5-second silence threshold to end each phrase and keeps the mic on. Tap again to send the last phrase and stop. The mic stays on when you switch sessions, but a phrase spoken across a switch is skipped rather than sent to the wrong chat. The mic stops if Pi goes into the background.
+Tap the mic in Pi’s top bar on desktop or mobile. Speak once the icon turns into a waveform. Voice ends each phrase after about 1.25 seconds of silence and keeps the mic on. Tap again to send the last phrase and stop. The mic stays on when you switch sessions, but a phrase spoken across a switch is skipped rather than sent to the wrong chat. The mic stops if Pi goes into the background.
 
 With Pilot enabled, an utterance such as “Open Homelab” can navigate without posting to a chat. Your next phrase goes to the chat you’re looking at. Voice also works without Pilot.
 
