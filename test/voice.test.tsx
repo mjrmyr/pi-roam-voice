@@ -12,7 +12,7 @@ import { waitFor } from "@testing-library/dom";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
 import { LocalSpeech } from "../own.ts";
 import { SpeechFrames } from "../resample.ts";
-import { frameSize, sampleRate } from "../speech.ts";
+import { frameSize, sampleRate, speechEndPauseSeconds } from "../speech.ts";
 import { downloadOf } from "../speech-executables.ts";
 import { cleanTranscript } from "../transcript.ts";
 import { UtteranceHooks } from "../utterance-routing.ts";
@@ -44,6 +44,7 @@ it("batches live microphone audio in order and flushes the trailing frames on st
 		},
 		(phrase) => text.push(phrase),
 		assert.fail,
+		() => false,
 	);
 	for (let index = 0; index < 9; index++) capture.append(talking);
 	await capture.finish();
@@ -111,6 +112,9 @@ it("offers the same top-bar microphone on phones", () =>
 it("routes finalized speech before sending it", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "route"));
 
+it("sends the next phrase to the new chat after quiet background noise in the old chat", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "switch-after-noise"));
+
 it("auto-sends dictation at the caret of an existing draft without routing that draft", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "draft"));
 
@@ -137,6 +141,7 @@ async function testVoiceMessages(
 	mode:
 		| "send"
 		| "route"
+		| "switch-after-noise"
 		| "draft"
 		| "edited"
 		| "paste"
@@ -176,7 +181,7 @@ async function testVoiceMessages(
 	let setupCalls = 0;
 	let setupPolls = 0;
 	let audioCalls = 0;
-	const speechEndFrames = Math.ceil((1.25 * sampleRate) / frameSize);
+	const speechEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
 	let quietFrames = 0;
 	let voiced = false;
 	const busy = mode === "busy" || mode === "refused";
@@ -275,7 +280,7 @@ async function testVoiceMessages(
 									}
 									const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
 									for (let offset = 0; offset < pcm.length; offset += frameSize * 2) {
-										if (view.getInt16(offset, true)) {
+										if (Math.abs(view.getInt16(offset, true)) > 500) {
 											voiced = true;
 											quietFrames = 0;
 										} else if (voiced && ++quietFrames >= speechEndFrames) final();
@@ -458,6 +463,27 @@ async function testVoiceMessages(
 			assert.deepEqual(messages, []);
 			assert.ok(!page.screen.queryByRole("alert"));
 			assert.equal(button.getAttribute("aria-pressed"), "true");
+			return;
+		}
+		if (mode === "switch-after-noise") {
+			const backgroundNoise = new Float32Array(frameSize).fill(0.01);
+			feed(backgroundNoise, 8);
+			feed(quiet, speechEndFrames);
+			assert.deepEqual(messages, []);
+
+			show({ workspace: destination, session: destination, conversation: ids.conversation("1") });
+			await waitFor(() =>
+				assert.equal(
+					document.querySelector("[data-test-workspace]")?.getAttribute("data-test-workspace"),
+					destination,
+				),
+			);
+			feed(talking, 25);
+			feed(quiet, 71);
+			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"]]));
+			assert.deepEqual(destinations, [destination]);
+			assert.equal(microphoneOpens, 1);
+			assert.equal(page.screen.queryByRole("alert"), null);
 			return;
 		}
 		if (mode === "route") {

@@ -3,8 +3,7 @@ import { SpeechFrames } from "./resample.ts";
 
 export async function listen(
 	signal: AbortSignal,
-	capture: { append: (frame: Float32Array) => number; finish: () => Promise<void> },
-	level: (volume: number) => void,
+	capture: { append: (frame: Float32Array) => void; finish: () => Promise<void> },
 	failed: (message: string) => void,
 	ready: () => void,
 ) {
@@ -37,7 +36,7 @@ export async function listen(
 		else failed("Microphone permission granted, but the browser sent no audio");
 	}, 4000);
 	const input = context.createMediaStreamSource(stream);
-	const frames = new SpeechFrames(context.sampleRate, (frame) => level(capture.append(frame)));
+	const frames = new SpeechFrames(context.sampleRate, capture.append);
 	function receive(input: Float32Array) {
 		if (signal.aborted || input.length === 0) return;
 		if (audioTimeout !== undefined) {

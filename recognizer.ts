@@ -3,12 +3,13 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { executableName } from "./runtime-paths.ts";
-import { frameSize, sampleRate } from "./speech.ts";
+import { frameSize, sampleRate, speechEndPauseSeconds } from "./speech.ts";
 import { cleanTranscript } from "./transcript.ts";
 
 type Audio = { id: string; command: "begin" | "push" | "finish" | "cancel"; pcm: Uint8Array };
 
-const END_OF_SPEECH_SECONDS = 1;
+const SPEECH_HELPER_TAIL_SECONDS = 0.25;
+const END_OF_SPEECH_SECONDS = speechEndPauseSeconds - SPEECH_HELPER_TAIL_SECONDS;
 // Node's built-in WebSocket accepts request headers as an options object.
 const LocalSocket = WebSocket as unknown as new (
 	url: string,

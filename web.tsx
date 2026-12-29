@@ -17,6 +17,7 @@ import { voiceCapture } from "./audio-client.ts";
 import { activeVoiceTarget, VoiceComposer, type VoiceTarget } from "./composer-target.tsx";
 import { listen } from "./microphone.ts";
 import { LocalSpeech } from "./own.ts";
+import { frameSize, sampleRate, speechEndPauseSeconds } from "./speech.ts";
 import { UtteranceHooks } from "./utterance-routing.ts";
 import styles from "./voice.module.css";
 import type { SetupState } from "./voice-setup.ts";
@@ -117,6 +118,8 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 		let handover: { session?: SessionId; timeout: ReturnType<typeof setTimeout> } | undefined;
 		let phrase: { target: VoiceTarget | undefined; draft: Draft } | undefined;
 		let expected = snapshot(activeVoiceTarget(targets));
+		const phraseEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
+		let quietFrames = 0;
 		const levels = [0, 0, 0, 0, 0];
 
 		signal.addEventListener("abort", () => {
@@ -154,15 +157,28 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 			return target === expected.target ? expected : snapshot(target);
 		}
 
-		function level(volume: number) {
-			if (volume > 0.008 && !phrase) phrase = captureTarget();
+		function levelStartsNewChatPhrase(volume: number): boolean {
+			let startsNewChatPhrase = false;
+			if (volume > 0.008) {
+				if (!phrase) phrase = captureTarget();
+				else if (quietFrames >= phraseEndFrames) {
+					const nextPhrase = captureTarget();
+					if (nextPhrase.target !== phrase.target) {
+						phrase = nextPhrase;
+						startsNewChatPhrase = true;
+					}
+				}
+				quietFrames = 0;
+			} else {
+				quietFrames++;
+			}
 			levels.shift();
 			levels.push(Math.min(1, Math.max(0, volume - 0.004) * 10));
 			const bars = wave.current?.querySelectorAll("i");
-			if (!bars) return;
-			for (const [index, bar] of bars.entries()) {
+			for (const [index, bar] of (bars ?? []).entries()) {
 				bar.style.height = `${4 + 8 * levels[index]}px`;
 			}
+			return startsNewChatPhrase;
 		}
 
 		function stillSelected(target: VoiceTarget | undefined) {
@@ -185,10 +201,10 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 				.then(async () => {
 					if (signal.aborted || document.hidden || !stillSelected(target)) return;
 					checkDraft(target, draft);
+					setError("");
 					const routeUtterance =
 						draft.length === 0 ? host.usableRegistry(UtteranceHooks)?.value.router : undefined;
 					if (routeUtterance) {
-						setError("");
 						const from = target?.where ?? { workspace: PI_WORKSPACE };
 						const route = await routeUtterance({ text, from, signal }, { host, links });
 						if (signal.aborted || route.kind === "handled") return;
@@ -247,8 +263,9 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 				},
 				emit,
 				fail,
+				levelStartsNewChatPhrase,
 			);
-			const finish = await listen(signal, capture, level, fail, () => setStarting(false));
+			const finish = await listen(signal, capture, fail, () => setStarting(false));
 			if (!finish || signal.aborted) return;
 			function stopWhenHidden() {
 				if (document.hidden) fail("Voice stopped because Pi went into the background");
