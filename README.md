@@ -16,11 +16,11 @@ Uninstall the plugin source **while the plugin is enabled** to remove its cached
 
 ## Dictation
 
-Click the mic in an empty Pi chat and speak once the icon turns into a waveform. About two seconds of quiet send one message and keep the mic on. Click again to send the last phrase and stop. Leaving the chat cancels unsent speech. The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
+Click the mic in a Pi chat and speak once the icon turns into a waveform. About two seconds of quiet send one message and keep the mic on. Click again to send the last phrase and stop. Leaving the chat cancels unsent speech. The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
 
-When a voice message is ready to auto-send and Pi is working, the plugin stops the current run, waits for it to stop, then sends the message. If stopping or sending fails, the dictation goes back into the draft. Stop can also return queued messages to their authors' drafts; it does not undo work Pi already did.
+If the input already has a draft when you turn on the mic, the first finished phrase goes at the caret and sends together with the draft. If you edit the draft while listening, voice stops instead of sending your edits.
 
-If the input already has a draft when you turn on the mic, each finished phrase goes at the caret instead. Review the draft and send it yourself. Typed and manually sent messages keep their normal behavior.
+When an automatic voice message contains only text and Pi is working, the plugin stops the current run, waits for it to stop, then sends the message. If stopping or sending fails, the message goes back into the draft. Stop can also return queued messages to their authors' drafts; it does not undo work Pi already did. Drafts with items like files or mentions use Pi's normal send behavior, as do manually sent messages.
 
 The Pi owner can record from a connected device. The device sends 16 kHz mono audio to the Pi server. The server transcribes it without saving audio. Only the text goes to the chat.
 

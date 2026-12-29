@@ -95,7 +95,6 @@ function Dictation({ where }: { where: MentionWhere }) {
 	const [stop, setStop] = useState<() => void>();
 	const [error, setError] = useState("");
 	const [starting, setStarting] = useState(false);
-	const [dictatingDraft, setDictatingDraft] = useState(false);
 	const [finishing, setFinishing] = useState(false);
 	const [interrupting, setInterrupting] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
@@ -105,11 +104,6 @@ function Dictation({ where }: { where: MentionWhere }) {
 		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
 			throw new Error("Switch to Pi to use voice");
 	}
-	function checkAutoSendDraft(preview: string) {
-		const value = composer.getValue();
-		if (preview ? value.length !== 1 || value[0] !== preview : value.length !== 0)
-			throw new Error("Draft changed · voice stopped");
-	}
 	function interruptAndSend(text: string): Promise<void> | undefined {
 		const { feed, overlap } = latest.current;
 		const stop = feed?.can.stop?.abort;
@@ -118,7 +112,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 		const live = view?.docs["pi.live"] as LiveState | undefined;
 		if (!stop || !send || !live?.run) return;
 
-		// Capture only the finalized dictation. Stop may return queued messages to this draft while we wait.
+		// Stop may return queued messages to this draft while we wait.
 		if (!composer.insert([], { at: { start: 0, end: text.length } })) throw new Error("Check your draft");
 		setInterrupting(true);
 		const requestId = uuidv7();
@@ -137,7 +131,7 @@ function Dictation({ where }: { where: MentionWhere }) {
 	async function start() {
 		if (!speech || setup?.phase !== "ready") return;
 		resumeIn = undefined;
-		const insertIntoDraft = composer.getValue().length > 0;
+		let draftBeforePhrase = composer.getValue();
 		active?.abort();
 		const controller = new AbortController();
 		active = current.current = controller;
@@ -151,7 +145,6 @@ function Dictation({ where }: { where: MentionWhere }) {
 
 		setError("");
 		setStarting(true);
-		setDictatingDraft(insertIntoDraft);
 		setStop(() => () => controller.abort());
 		let pending = Promise.resolve();
 		function fail(message: string) {
@@ -177,14 +170,15 @@ function Dictation({ where }: { where: MentionWhere }) {
 				.then(async () => {
 					if (signal.aborted || opening) return;
 					checkComposerVisible();
-					if (insertIntoDraft) {
-						if (!composer.insert(text, { at: "caret", space: true }))
-							throw new Error("Could not insert dictation into the draft");
-						return;
-					}
-					checkAutoSendDraft("");
-					if (!composer.insert(text, { at: { start: 0, end: 0 } })) throw new Error("Check your draft");
-					checkAutoSendDraft(text);
+					const draft = composer.getValue();
+					if (
+						draft.length !== draftBeforePhrase.length ||
+						draft.some((part, index) => part !== draftBeforePhrase[index])
+					)
+						throw new Error("Draft changed · voice stopped");
+					if (!composer.insert(text, { at: "caret", space: true }))
+						throw new Error("Could not insert dictation into the draft");
+					draftBeforePhrase = [];
 					if (where.session === undefined && keepListening) {
 						const handover = new window.EventTarget();
 						opening = true;
@@ -201,7 +195,9 @@ function Dictation({ where }: { where: MentionWhere }) {
 						signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
 						composer.submit(new CustomEvent("pi:composer-handover", { detail: handover }));
 					} else {
-						const interrupted = interruptAndSend(text);
+						const message = composer.getValue();
+						const interrupted =
+							message.length === 1 && typeof message[0] === "string" ? interruptAndSend(message[0]) : undefined;
 						if (interrupted) await interrupted;
 						else composer.submit();
 					}
@@ -250,12 +246,12 @@ function Dictation({ where }: { where: MentionWhere }) {
 		}
 	}
 	const needsSetup = setup?.phase === "needed" || setup?.phase === "failed";
-	let title = "Start listening · auto-send only when the input starts empty";
+	let title = "Start listening · sends the draft with your dictation";
 	if (needsSetup) title = "Set up local voice";
 	else if (installing) title = "Installing local voice";
 	else if (setup?.phase !== "ready") title = "Local voice unavailable";
 	if (starting) title = "Cancel microphone startup";
-	else if (stop) title = dictatingDraft ? "Stop dictating into draft" : "Stop listening and send";
+	else if (stop) title = "Stop listening and send";
 	const icon =
 		stop && !starting ? (
 			<span className={styles.wave} ref={wave} aria-hidden="true">

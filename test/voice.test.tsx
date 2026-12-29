@@ -99,14 +99,20 @@ it("sends voice messages in an existing session", () =>
 it("stops a busy run before sending finalized dictation, without changing typed sends", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "interrupt"));
 
-it("keeps the dictation in the draft if interrupting fails", () =>
+it("restores the combined message to the draft if interrupting fails", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "refused"));
 
 it("leaves the mic in the phone composer", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "phone"));
 
-it("inserts dictation at the caret of an existing draft without sending it", () =>
+it("auto-sends dictation at the caret of an existing draft", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "draft"));
+
+it("sends a long paste with the dictation through the composer", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "paste"));
+
+it("does not auto-send edits made after voice starts", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "edited"));
 
 it("shows when a browser grants permission but delivers no audio", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "no-audio"));
@@ -122,7 +128,18 @@ it("requires confirmation for the one-time voice setup and does not start the mi
 
 async function testVoiceMessages(
 	where: MentionWhere,
-	mode: "send" | "draft" | "filler" | "no-audio" | "permission" | "phone" | "interrupt" | "refused" | "setup" = "send",
+	mode:
+		| "send"
+		| "draft"
+		| "edited"
+		| "paste"
+		| "filler"
+		| "no-audio"
+		| "permission"
+		| "phone"
+		| "interrupt"
+		| "refused"
+		| "setup" = "send",
 ) {
 	const messages: unknown[] = [];
 	let transcription = 0;
@@ -332,12 +349,19 @@ async function testVoiceMessages(
 		});
 		await waitFor(() => assert.ok(!button.hasAttribute("disabled")));
 		const input = page.screen.getByRole("textbox");
-		if (mode === "draft") {
+		if (mode === "draft" || mode === "edited" || interrupt) {
 			await page.user.type(input, "Before after");
 			const text = input.querySelector("[data-composer-text]")?.firstChild ?? input.firstChild;
 			assert.equal(text?.nodeType, Node.TEXT_NODE);
 			document.getSelection()?.collapse(text, 7);
 			document.dispatchEvent(new Event("selectionchange"));
+		}
+		const pastedText = Array.from({ length: 11 }, (_, index) => `Line ${index + 1}`).join("\n");
+		if (mode === "paste") {
+			await page.user.click(input);
+			await page.user.paste(pastedText);
+			assert.notEqual(input.textContent, pastedText);
+			assert.ok(input.textContent);
 		}
 		function feed(frame: Float32Array, count: number) {
 			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
@@ -375,7 +399,7 @@ async function testVoiceMessages(
 			return;
 		}
 		feed(quiet, 1);
-		await page.screen.findByRole("button", { name: /Stop listening|Stop dictating/ });
+		await page.screen.findByRole("button", { name: "Stop listening and send" });
 		assert.ok(button.querySelector("i"));
 		if (mode === "filler") {
 			feed(talking, 25);
@@ -390,19 +414,38 @@ async function testVoiceMessages(
 		if (mode === "draft") {
 			feed(talking, 25);
 			feed(quiet, 71);
-			await waitFor(() => assert.equal(input.textContent, "Before Phrase 1 after"));
-			assert.deepEqual(messages, []);
+			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"]]));
+			assert.equal(input.textContent, "");
+			assert.equal(button.getAttribute("aria-pressed"), "true");
 			feed(talking, 20);
 			button.click();
-			await waitFor(() => assert.equal(input.textContent, "Before Phrase 1 Phrase 2 after"));
-			assert.deepEqual(messages, []);
+			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"], ["Phrase 2"]]));
+			await waitFor(() => assert.equal(button.getAttribute("aria-pressed"), "false"));
 			assert.deepEqual(page.errors, []);
+			return;
+		}
+		if (mode === "paste") {
+			feed(talking, 25);
+			feed(quiet, 71);
+			await waitFor(() => assert.deepEqual(messages, [[`${pastedText} Phrase 1`]]));
+			assert.equal(input.textContent, "");
+			assert.deepEqual(page.errors, []);
+			return;
+		}
+		if (mode === "edited") {
+			await page.user.type(input, " later");
+			feed(talking, 25);
+			feed(quiet, 71);
+			const alert = await page.screen.findByRole("alert");
+			assert.match(alert.textContent ?? "", /Draft changed/);
+			assert.equal(input.textContent, "Before after later");
+			assert.deepEqual(messages, []);
 			return;
 		}
 		if (interrupt) {
 			feed(talking, 25);
 			await waitFor(() => assert.ok(audioCalls >= 3));
-			assert.equal(input.textContent, "");
+			assert.equal(input.textContent, "Before after");
 			assert.deepEqual(calls, [], "audio before the final endpoint must not interrupt");
 			if (mode === "refused") button.click();
 			else feed(quiet, 71);
@@ -413,16 +456,16 @@ async function testVoiceMessages(
 			stoppedRun();
 			if (mode === "refused") {
 				await page.screen.findByRole("alert");
-				assert.match(input.textContent ?? "", /^Phrase 1\s*Typed$/);
+				assert.match(input.textContent ?? "", /^Before Phrase 1 after\s*Typed$/);
 				assert.deepEqual(calls, ["stop"]);
 				assert.deepEqual(messages, []);
 				return;
 			}
-			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"]]));
+			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"]]));
 			assert.deepEqual(calls, ["stop", "send"]);
 			assert.equal(input.textContent, "Typed", "dictation must not send or erase later draft edits");
 			await page.user.type(input, "{Enter}");
-			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"], ["Typed"]]));
+			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"], ["Typed"]]));
 			assert.deepEqual(calls, ["stop", "send"], "text sends use the normal composer");
 			assert.deepEqual(page.errors, []);
 			return;
