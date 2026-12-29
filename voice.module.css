@@ -5,6 +5,25 @@
 .microphone[aria-pressed="true"]:hover {
 	background: #9e303a;
 }
+@media (pointer: coarse) {
+	.microphone {
+		min-inline-size: 44px;
+		min-block-size: 44px;
+	}
+}
+
+.feedback:not([hidden]) {
+	position: fixed;
+	z-index: 20;
+	inset-block-start: max(56px, calc(var(--titlebar-area-height, 0px) + 8px));
+	inset-inline-end: max(8px, env(safe-area-inset-right));
+	max-inline-size: min(24rem, calc(100vw - 16px));
+	padding: 0.6em 0.8em;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 0.5em;
+	background: var(--semantic-color-background-canvas);
+}
+
 .status {
 	font-size: 12px;
 	white-space: nowrap;

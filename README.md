@@ -16,7 +16,11 @@ Uninstall the plugin source **while the plugin is enabled** to remove its cached
 
 ## Dictation
 
-Click the mic in a Pi chat and speak once the icon turns into a waveform. About two seconds of quiet send one message and keep the mic on. Click again to send the last phrase and stop. Leaving the chat cancels unsent speech. The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
+Tap the mic in Pi’s top bar on desktop or mobile. Speak once the icon turns into a waveform. About two seconds of quiet send one message and keep the mic on. Tap again to send the last phrase and stop. The mic stays on when you switch sessions, but a phrase spoken across a switch is skipped rather than sent to the wrong chat. The mic stops if Pi goes into the background.
+
+With Pilot enabled, an utterance such as “Open Homelab” can navigate without posting to a chat. Your next phrase goes to the chat you’re looking at. Voice also works without Pilot.
+
+The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
 
 If the input already has a draft when you turn on the mic, the first finished phrase goes at the caret and sends together with the draft. If you edit the draft while listening, voice stops instead of sending your edits.
 

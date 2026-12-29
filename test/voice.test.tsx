@@ -5,6 +5,8 @@ import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
+import { Components, componentOf } from "@earendil-works/pi-roam/v1/web";
+import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
@@ -103,7 +105,7 @@ it("stops a busy run before sending finalized dictation, without changing typed 
 it("restores the combined message to the draft if interrupting fails", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "refused"));
 
-it("leaves the mic in the phone composer", () =>
+it("offers the same top-bar microphone on phones", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "phone"));
 
 it("routes finalized speech before sending it", () =>
@@ -148,13 +150,22 @@ async function testVoiceMessages(
 ) {
 	const messages: unknown[] = [];
 	const routed: string[] = [];
+	const destinations: string[] = [];
+	const topBar = defineFacet((_host, self) => {
+		self.contribute(Components, [
+			componentOf(TitleBarItem, ({ children }) => <header data-test-title-bar="">{children}</header>),
+		]);
+	});
 	const routingHost = defineFacet((host) => {
 		host.serve(UtteranceHooks, {
 			compose: () => ({
 				async router({ text, from }) {
-					assert.deepEqual(from, where);
+					assert.equal(from.workspace, mode === "route" && text !== "Phrase 1" ? destination : where.workspace);
 					routed.push(text);
-					if (mode === "route" && text === "Phrase 1") return { kind: "handled" };
+					if (mode === "route" && text === "Phrase 1") {
+						show({ workspace: destination, session: destination, conversation: ids.conversation("1") });
+						return { kind: "handled" };
+					}
 					if (mode === "route" && text === "Phrase 2") return { kind: "show-message", message: "Which session?" };
 					return { kind: "send" };
 				},
@@ -171,6 +182,7 @@ async function testVoiceMessages(
 	const calls: string[] = [];
 	const { promise: stopping, resolve: stoppedRun } = Promise.withResolvers<void>();
 	const fresh = where.session === undefined;
+	const destination = ids.session("destination");
 	const agentConversation: StandIn = {
 		session,
 		serve(host) {
@@ -220,6 +232,7 @@ async function testVoiceMessages(
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
 			facets: [
 				{ name: "mjrmyr.pi-roam-voice", facet: voice },
+				{ name: "test.top-bar", facet: topBar },
 				...(mode === "route" || mode === "draft" ? [{ name: "test.routing-host", facet: routingHost }] : []),
 			],
 			serve: [
@@ -278,20 +291,30 @@ async function testVoiceMessages(
 		},
 		context,
 	);
-	try {
-		function show(target: MentionWhere) {
-			page.render(
+	const composerRects = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getClientRects");
+	Object.defineProperty(HTMLElement.prototype, "getClientRects", {
+		configurable: true,
+		value(this: HTMLElement) {
+			return this.matches("[data-composer-field]") ? [{}] : Element.prototype.getClientRects.call(this);
+		},
+	});
+	function show(target: MentionWhere) {
+		page.render(
+			<div data-test-workspace={target.workspace}>
 				<Composer
 					key={target.workspace}
 					draft={target.workspace}
 					send={async (parts, _how, _context, handOver) => {
+						destinations.push(target.workspace);
 						messages.push(parts);
 						if (!target.session) handOver?.(session);
 					}}
 					where={target}
-				/>,
-			);
-		}
+				/>
+			</div>,
+		);
+	}
+	try {
 		show(where);
 		if (mode === "setup") {
 			const setup = await page.screen.findByRole("button", { name: "Set up local voice" });
@@ -305,11 +328,13 @@ async function testVoiceMessages(
 			assert.equal(audioCalls, 0);
 			return;
 		}
-		let button = await page.screen.findByRole("button", { name: /Start listening/ });
-		if (mode === "phone") assert.equal(page.screen.queryByRole("button", { name: "More" }), null);
-		const prototype = Object.getPrototypeOf(button) as HTMLButtonElement;
-		Object.defineProperty(prototype, "getClientRects", { value: () => [{}], configurable: true });
+		const button = await page.screen.findByRole("button", { name: /Start listening/ });
+		if (mode === "phone") {
+			assert.ok(button.closest("[data-test-title-bar]"));
+			assert.equal(page.screen.getAllByRole("button", { name: /Start listening/ }).length, 1);
+		}
 		let stopped = false;
+		let microphoneOpens = 0;
 		let workletLoading = false;
 		const processor = { onaudioprocess: undefined as undefined | ((event: unknown) => void), connect() {} };
 		const nativeRate = 48000;
@@ -350,6 +375,7 @@ async function testVoiceMessages(
 		Object.defineProperty(navigator, "mediaDevices", {
 			value: {
 				getUserMedia: async () => {
+					microphoneOpens++;
 					if (mode === "permission") {
 						setHidden(true);
 						permissionOpened = true;
@@ -450,6 +476,23 @@ async function testVoiceMessages(
 			feed(quiet, 71);
 			await waitFor(() => assert.deepEqual(messages, [["Phrase 3"]]));
 			assert.deepEqual(routed, ["Phrase 1", "Phrase 2", "Phrase 3"]);
+			assert.deepEqual(destinations, [destination]);
+			assert.equal(microphoneOpens, 1);
+			assert.equal(button.getAttribute("aria-pressed"), "true");
+
+			feed(talking, 25);
+			show(where);
+			await waitFor(() =>
+				assert.equal(
+					document.querySelector("[data-test-workspace]")?.getAttribute("data-test-workspace"),
+					where.workspace,
+				),
+			);
+			feed(quiet, 71);
+			await waitFor(() => assert.match(page.screen.getByRole("alert").textContent ?? "", /Chat changed/));
+			assert.deepEqual(messages, [["Phrase 3"]]);
+			assert.deepEqual(routed, ["Phrase 1", "Phrase 2", "Phrase 3"]);
+			assert.equal(button.getAttribute("aria-pressed"), "true");
 			assert.deepEqual(page.errors, []);
 			return;
 		}
@@ -523,19 +566,28 @@ async function testVoiceMessages(
 			assert.equal(bar.style.height, "3px");
 			assert.equal(messages.length, phrase - 1);
 			feed(quiet, 9);
-			await waitFor(() => assert.equal(messages.length, phrase));
+			await waitFor(
+				() =>
+					assert.equal(
+						messages.length,
+						phrase,
+						page.screen.queryByRole("alert")?.textContent ?? `Phrase ${phrase} did not send`,
+					),
+				{ timeout: 1500 },
+			);
 			if (fresh && phrase === 1) {
 				const unrelated = ids.session("unrelated");
 				show({ workspace: unrelated, session: unrelated, conversation: ids.conversation("1") });
-				const unrelatedMic = await page.screen.findByRole("button", { name: /Start listening/ });
-				await waitFor(() => assert.ok(!unrelatedMic.hasAttribute("disabled")));
-				assert.equal(unrelatedMic.getAttribute("aria-pressed"), "false");
-				processor.onaudioprocess = undefined;
+				assert.equal(button.getAttribute("aria-pressed"), "true");
 				show({ workspace: session, session, conversation: ids.conversation("1") });
-				await page.screen.findByRole("button", { name: "Cancel microphone startup" });
-				await waitFor(() => assert.ok(processor.onaudioprocess));
-				feed(quiet, 1);
-				button = await page.screen.findByRole("button", { name: /Stop listening/ });
+				await waitFor(() =>
+					assert.equal(
+						document.querySelector("[data-test-workspace]")?.getAttribute("data-test-workspace"),
+						session,
+					),
+				);
+				assert.equal(microphoneOpens, 1);
+				assert.equal(stopped, false);
 			}
 			assert.equal(button.getAttribute("aria-pressed"), "true");
 		}
@@ -549,6 +601,8 @@ async function testVoiceMessages(
 		stoppedRun();
 		Reflect.deleteProperty(document, "hidden");
 		Reflect.deleteProperty(globalThis, "AudioContext");
+		if (composerRects) Object.defineProperty(HTMLElement.prototype, "getClientRects", composerRects);
+		else Reflect.deleteProperty(HTMLElement.prototype, "getClientRects");
 		await page.close(context);
 	}
 }
