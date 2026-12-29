@@ -2,5 +2,6 @@
 	"name": "mjrmyr.pi-roam-voice",
 	"version": "0.3.0",
 	"title": "Voice dictation",
-	"description": "Dictate with local Silero and Parakeet, without live previews or spoken replies."
+	"description": "Dictate with local Silero and Parakeet, without live previews or spoken replies.",
+	"requires": ["pi.preferences"]
 }

@@ -2,14 +2,12 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { AudioRequest } from "./own.ts";
 import { executableName } from "./runtime-paths.ts";
-import { frameSize, sampleRate, speechEndPauseSeconds } from "./speech.ts";
+import { frameSize, sampleRate } from "./speech.ts";
 import { cleanTranscript } from "./transcript.ts";
 
-type Audio = { id: string; command: "begin" | "push" | "finish" | "cancel"; pcm: Uint8Array };
-
 const SPEECH_HELPER_TAIL_SECONDS = 0.25;
-const END_OF_SPEECH_SECONDS = speechEndPauseSeconds - SPEECH_HELPER_TAIL_SECONDS;
 // Node's built-in WebSocket accepts request headers as an options object.
 const LocalSocket = WebSocket as unknown as new (
 	url: string,
@@ -19,6 +17,7 @@ const LocalSocket = WebSocket as unknown as new (
 class Recording {
 	readonly id: string;
 	readonly socket: WebSocket;
+	private readonly vadSilenceSeconds: number;
 	private failure?: Error;
 	private ready = false;
 	private barrier = false;
@@ -26,9 +25,10 @@ class Recording {
 	private texts: string[] = [];
 	private notify?: () => void;
 
-	constructor(id: string, socket: WebSocket) {
+	constructor(id: string, socket: WebSocket, vadSilenceSeconds: number) {
 		this.id = id;
 		this.socket = socket;
+		this.vadSilenceSeconds = vadSilenceSeconds;
 		socket.addEventListener("message", ({ data }) => {
 			try {
 				const message = JSON.parse(String(data));
@@ -90,7 +90,7 @@ class Recording {
 			// /listen has no flush command. End the last utterance with silence, then use
 			// the VAD acknowledgement to know the helper has consumed that audio.
 			this.socket.send(new Uint8Array(sampleRate * 2 * 4));
-			this.socket.send(JSON.stringify({ type: "vad", silence: END_OF_SPEECH_SECONDS }));
+			this.socket.send(JSON.stringify({ type: "vad", silence: this.vadSilenceSeconds }));
 			await this.wait(() => this.barrier && this.pending === 0);
 		}
 		return this.texts.splice(0);
@@ -156,7 +156,8 @@ export class Recognizer {
 		});
 	}
 
-	async audio({ id, command, pcm }: Audio): Promise<string[]> {
+	async audio(request: AudioRequest): Promise<string[]> {
+		const { id, command, pcm } = request;
 		if (command === "cancel") {
 			if (this.opening === id) this.opening = undefined;
 			if (this.recording?.id === id) {
@@ -174,10 +175,11 @@ export class Recognizer {
 			const { port, token } = await this.endpoint;
 			if (this.opening !== id) return [];
 			this.opening = undefined;
-			const socket = new LocalSocket(`ws://127.0.0.1:${port}/listen?silence=${END_OF_SPEECH_SECONDS}`, {
+			const vadSilenceSeconds = request.pauseSeconds - SPEECH_HELPER_TAIL_SECONDS;
+			const socket = new LocalSocket(`ws://127.0.0.1:${port}/listen?silence=${vadSilenceSeconds}`, {
 				headers: { Authorization: `Bearer ${token}` },
 			});
-			this.recording = new Recording(id, socket);
+			this.recording = new Recording(id, socket, vadSilenceSeconds);
 			await this.recording.start();
 			return [];
 		}

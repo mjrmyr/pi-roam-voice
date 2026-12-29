@@ -2,15 +2,18 @@ import { readFile } from "node:fs/promises";
 import { pluginFile } from "@earendil-works/chord/plugins";
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { admitOwner, Http, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { CacheOwner } from "./cache-lifecycle.ts";
 import { captureModulePath } from "./capture-path.ts";
 import { LocalSpeech } from "./own.ts";
+import { PauseBeforeSending } from "./pause.ts";
 import { voicePlugin } from "./plugin.ts";
 import { Recognizer } from "./recognizer.ts";
 import { voiceCache } from "./runtime-paths.ts";
 import { VoiceSetup } from "./voice-setup.ts";
 
 export default defineFacet((host, self) => {
+	self.contribute(Preferences, [PauseBeforeSending]);
 	self.contribute(Http, {
 		scripts: [captureModulePath],
 		routes: {

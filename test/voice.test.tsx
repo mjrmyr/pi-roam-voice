@@ -9,8 +9,9 @@ import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
 import { LocalSpeech } from "../own.ts";
+import { PauseBeforeSending } from "../pause.ts";
 import { SpeechFrames } from "../resample.ts";
-import { frameSize, sampleRate, speechEndPauseSeconds } from "../speech.ts";
+import { frameSize, sampleRate } from "../speech.ts";
 import { downloadOf } from "../speech-executables.ts";
 import { cleanTranscript } from "../transcript.ts";
 import voice from "../web.tsx";
@@ -99,6 +100,9 @@ it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 it("sends voice messages from a new chat's composer", () => testVoiceMessages({ workspace: PI_WORKSPACE }));
 
+it("uses the saved silence period when starting dictation", () =>
+	testVoiceMessages({ workspace: PI_WORKSPACE }, "long-pause"));
+
 it("stops a busy run before sending finalized dictation, without changing typed sends", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "interrupt"));
 
@@ -134,6 +138,7 @@ async function testVoiceMessages(
 	mode:
 		| "send"
 		| "leave"
+		| "long-pause"
 		| "draft"
 		| "edited"
 		| "paste"
@@ -155,7 +160,8 @@ async function testVoiceMessages(
 	const interrupt = mode === "interrupt" || mode === "refused";
 	const calls: string[] = [];
 	const { promise: stopping, resolve: stoppedRun } = Promise.withResolvers<void>();
-	const speechEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
+	const expectedPauseSeconds = mode === "long-pause" ? 2.5 : PauseBeforeSending.default;
+	const speechEndFrames = Math.ceil((expectedPauseSeconds * sampleRate) / frameSize);
 	const agentConversation: StandIn = {
 		session,
 		serve(host) {
@@ -196,6 +202,7 @@ async function testVoiceMessages(
 		{
 			viewport: mode === "phone" ? { width: 390, height: 844, phone: true } : undefined,
 			as: { person: ids.person("owner"), name: "Owner", owner: true },
+			preferences: mode === "long-pause" ? [[PauseBeforeSending, expectedPauseSeconds]] : [],
 			tree: {
 				workspace: PI_WORKSPACE,
 				kind: ids.kind("pi.pi"),
@@ -226,7 +233,9 @@ async function testVoiceMessages(
 									setupCalls++;
 									return { phase: "installing", message: "Downloading and checking voice models…" };
 								},
-								audio: async ({ command, pcm }) => {
+								audio: async (request) => {
+									const { command, pcm } = request;
+									if (command === "begin") assert.equal(request.pauseSeconds, expectedPauseSeconds);
 									audioCalls++;
 									const texts: string[] = [];
 									const final = () => {

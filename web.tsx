@@ -2,15 +2,19 @@ import { Composer, IconButton } from "@earendil-works/elanor-react";
 import { defineFacet, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { type ConversationView, type LiveState, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
+import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceCapture } from "./audio-client.ts";
 import { listen } from "./microphone.ts";
 import { LocalSpeech } from "./own.ts";
+import { PauseBeforeSending } from "./pause.ts";
+import { registerPausePicker } from "./pause-picker.tsx";
 import styles from "./voice.module.css";
 import type { SetupState } from "./voice-setup.ts";
 
 export default defineFacet((_host, self) => {
+	registerPausePicker(self);
 	composerPart(self, { slot: "controls", part: "mjrmyr.pi-roam-voice.microphone", component: VoiceControl });
 });
 function VoiceControl({ where }: ComposerButtonProps) {
@@ -36,6 +40,7 @@ function ChatDictation(target: ChatTarget) {
 
 function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 	const composer = Composer.useActions();
+	const [pauseSeconds] = usePreference(PauseBeforeSending);
 	const hold = useHeld(LocalSpeech, {}, [] as const);
 	const speech = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap: callSpeech } = useAction(speech);
@@ -178,7 +183,8 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 			const capture = voiceCapture(
 				signal,
 				async (command, pcm) => {
-					const result = await callSpeech((ctx) => speech.plain.audio({ id, command, pcm }, ctx));
+					const request = command === "begin" ? { id, command, pcm, pauseSeconds } : { id, command, pcm };
+					const result = await callSpeech((ctx) => speech.plain.audio(request, ctx));
 					if (result.kind === "failed") throw new Error(result.error);
 					if (result.kind !== "done") throw new Error("Local speech recognition stopped");
 					return result.value;
