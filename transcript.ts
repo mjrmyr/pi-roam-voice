@@ -6,5 +6,5 @@ export function cleanTranscript(text: string): string {
 		.replace(/\s+/g, " ")
 		.trim();
 	// Ignore acknowledgements and hesitations only when they are the whole result.
-	return /^(?:m+[- ]?h+m+|h+m+|um+|uh+|uh[- ]huh)[.!?,…]*$/i.test(cleaned) ? "" : cleaned;
+	return /^(?:m{2,}|m+[- ]?h+m+|h+m+|um+|uh+|uh[- ]huh|yeah)[.!?,…]*$/i.test(cleaned) ? "" : cleaned;
 }
