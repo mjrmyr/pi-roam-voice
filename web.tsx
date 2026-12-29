@@ -1,14 +1,23 @@
 import { Composer, IconButton } from "@earendil-works/elanor-react";
-import { defineFacet, type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { defineFacet, type PiRoamPrincipal, type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
-import { type ConversationView, type LiveState, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
+import {
+	type ConversationView,
+	type LiveState,
+	useAction,
+	useHeld,
+	useHost,
+	useLinks,
+	useMe,
+} from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceCapture } from "./audio-client.ts";
 import { listen } from "./microphone.ts";
 import { LocalSpeech } from "./own.ts";
+import { UtteranceHooks } from "./utterance-routing.ts";
 import styles from "./voice.module.css";
 import type { SetupState } from "./voice-setup.ts";
 
@@ -44,6 +53,8 @@ function ResumeVoice({
 let active: AbortController | undefined;
 function Dictation({ where }: { where: MentionWhere }) {
 	const composer = Composer.useActions();
+	const host = useHost<PiRoamPrincipal>();
+	const links = useLinks();
 	const hold = useHeld(LocalSpeech, {}, [] as const);
 	const speech = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap: callSpeech } = useAction(speech);
@@ -164,18 +175,34 @@ function Dictation({ where }: { where: MentionWhere }) {
 				bar.style.height = `${3 + 15 * levels[index]}px`;
 			}
 		}
+		function checkDraft() {
+			const draft = composer.getValue();
+			if (
+				draft.length !== draftBeforePhrase.length ||
+				draft.some((part, index) => part !== draftBeforePhrase[index])
+			)
+				throw new Error("Draft changed · voice stopped");
+		}
 		function emit(text: string) {
 			if (!text.trim()) return;
 			pending = pending
 				.then(async () => {
 					if (signal.aborted || opening) return;
 					checkComposerVisible();
-					const draft = composer.getValue();
-					if (
-						draft.length !== draftBeforePhrase.length ||
-						draft.some((part, index) => part !== draftBeforePhrase[index])
-					)
-						throw new Error("Draft changed · voice stopped");
+					checkDraft();
+					const routeUtterance =
+						draftBeforePhrase.length === 0 ? host.usableRegistry(UtteranceHooks)?.value.router : undefined;
+					if (routeUtterance) {
+						setError("");
+						const route = await routeUtterance({ text, from: where, signal }, { host, links });
+						if (signal.aborted || route.kind === "handled") return;
+						if (route.kind === "show-message") {
+							setError(`${route.message} Say the full request again.`);
+							return;
+						}
+						checkComposerVisible();
+						checkDraft();
+					}
 					if (!composer.insert(text, { at: "caret", space: true }))
 						throw new Error("Could not insert dictation into the draft");
 					draftBeforePhrase = [];

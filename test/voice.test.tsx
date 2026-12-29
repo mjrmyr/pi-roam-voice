@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { allow, constant, BACKGROUND_CONTEXT as context, PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
+import { allow, constant, BACKGROUND_CONTEXT as context, defineFacet, PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
@@ -13,6 +13,7 @@ import { SpeechFrames } from "../resample.ts";
 import { frameSize, sampleRate } from "../speech.ts";
 import { downloadOf } from "../speech-executables.ts";
 import { cleanTranscript } from "../transcript.ts";
+import { UtteranceHooks } from "../utterance-routing.ts";
 import voice from "../web.tsx";
 
 const talking = new Float32Array(frameSize).fill(0.1);
@@ -105,7 +106,10 @@ it("restores the combined message to the draft if interrupting fails", () =>
 it("leaves the mic in the phone composer", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "phone"));
 
-it("auto-sends dictation at the caret of an existing draft", () =>
+it("routes finalized speech before sending it", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "route"));
+
+it("auto-sends dictation at the caret of an existing draft without routing that draft", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "draft"));
 
 it("sends a long paste with the dictation through the composer", () =>
@@ -130,6 +134,7 @@ async function testVoiceMessages(
 	where: MentionWhere,
 	mode:
 		| "send"
+		| "route"
 		| "draft"
 		| "edited"
 		| "paste"
@@ -142,6 +147,20 @@ async function testVoiceMessages(
 		| "setup" = "send",
 ) {
 	const messages: unknown[] = [];
+	const routed: string[] = [];
+	const routingHost = defineFacet((host) => {
+		host.serve(UtteranceHooks, {
+			compose: () => ({
+				async router({ text, from }) {
+					assert.deepEqual(from, where);
+					routed.push(text);
+					if (mode === "route" && text === "Phrase 1") return { kind: "handled" };
+					if (mode === "route" && text === "Phrase 2") return { kind: "show-message", message: "Which session?" };
+					return { kind: "send" };
+				},
+			}),
+		});
+	});
 	let transcription = 0;
 	let setupCalls = 0;
 	let setupPolls = 0;
@@ -199,7 +218,10 @@ async function testVoiceMessages(
 				children: [{ workspace: session, kind: ids.kind("pi.sessions.session"), name: "New session" }],
 			},
 			builtIns: ["things", "transcript", "mentions", "preferences", "files"],
-			facets: [{ name: "mjrmyr.pi-roam-voice", facet: voice }],
+			facets: [
+				{ name: "mjrmyr.pi-roam-voice", facet: voice },
+				...(mode === "route" || mode === "draft" ? [{ name: "test.routing-host", facet: routingHost }] : []),
+			],
 			serve: [
 				...(fresh ? [] : [agentConversation]),
 				{
@@ -411,6 +433,26 @@ async function testVoiceMessages(
 			assert.equal(button.getAttribute("aria-pressed"), "true");
 			return;
 		}
+		if (mode === "route") {
+			feed(talking, 25);
+			feed(quiet, 71);
+			await waitFor(() => assert.deepEqual(routed, ["Phrase 1"]));
+			assert.equal(input.textContent, "");
+			assert.deepEqual(messages, []);
+
+			feed(talking, 25);
+			feed(quiet, 71);
+			await waitFor(() => assert.match(page.screen.getByRole("alert").textContent ?? "", /Which session/));
+			assert.equal(input.textContent, "");
+			assert.deepEqual(messages, []);
+
+			feed(talking, 25);
+			feed(quiet, 71);
+			await waitFor(() => assert.deepEqual(messages, [["Phrase 3"]]));
+			assert.deepEqual(routed, ["Phrase 1", "Phrase 2", "Phrase 3"]);
+			assert.deepEqual(page.errors, []);
+			return;
+		}
 		if (mode === "draft") {
 			feed(talking, 25);
 			feed(quiet, 71);
@@ -420,6 +462,7 @@ async function testVoiceMessages(
 			feed(talking, 20);
 			button.click();
 			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"], ["Phrase 2"]]));
+			assert.deepEqual(routed, ["Phrase 2"]);
 			await waitFor(() => assert.equal(button.getAttribute("aria-pressed"), "false"));
 			assert.deepEqual(page.errors, []);
 			return;
