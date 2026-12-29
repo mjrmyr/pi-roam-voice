@@ -1,7 +1,16 @@
 import { IconButton } from "@earendil-works/elanor-react";
 import { defineFacet, PI_WORKSPACE, type PiRoamPrincipal, type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
-import { pageHold, useAction, useHeld, useHost, useLinks, useMe } from "@earendil-works/pi-roam/v1/web";
-import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
+import {
+	Components,
+	componentOf,
+	pageHold,
+	useAction,
+	useHeld,
+	useHost,
+	useLinks,
+	useMe,
+} from "@earendil-works/pi-roam/v1/web";
+import { TitleBarItem, TitleBarView, type TitleBarViewProps } from "@earendil-works/pi-roam/v1/web/chrome";
 import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceCapture } from "./audio-client.ts";
@@ -12,8 +21,33 @@ import { UtteranceHooks } from "./utterance-routing.ts";
 import styles from "./voice.module.css";
 import type { SetupState } from "./voice-setup.ts";
 
+const MICROPHONE_ITEM = "mjrmyr.pi-roam-voice.microphone";
+
+function VoiceTitleBar({ BuiltIn, ...bar }: TitleBarViewProps) {
+	const microphone = bar.items.find(({ id }) => id === MICROPHONE_ITEM);
+	if (!microphone) return <BuiltIn {...bar} BuiltIn={BuiltIn} />;
+	return (
+		<BuiltIn
+			{...bar}
+			BuiltIn={BuiltIn}
+			items={bar.items.filter((item) => item !== microphone)}
+			account={
+				<>
+					{bar.form === "phone" ? (
+						<span className={styles.phoneMicrophone}>{microphone.node}</span>
+					) : (
+						microphone.node
+					)}
+					{bar.account}
+				</>
+			}
+		/>
+	);
+}
+
 export default defineFacet((_host, self) => {
 	const targets = new Set<VoiceTarget>();
+	self.contribute(Components, [componentOf(TitleBarView, VoiceTitleBar, { replaces: true })]);
 	composerPart(self, {
 		slot: "controls",
 		part: "mjrmyr.pi-roam-voice.target",
@@ -128,7 +162,7 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 			const bars = wave.current?.querySelectorAll("i");
 			if (!bars) return;
 			for (const [index, bar] of bars.entries()) {
-				bar.style.height = `${3 + 15 * levels[index]}px`;
+				bar.style.height = `${4 + 8 * levels[index]}px`;
 			}
 		}
 
@@ -312,7 +346,7 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 					</span>
 				)}
 			</div>
-			<TitleBarItem id="mjrmyr.pi-roam-voice.microphone">
+			<TitleBarItem id={MICROPHONE_ITEM}>
 				<IconButton
 					type="button"
 					className={styles.microphone}

@@ -560,10 +560,10 @@ async function testVoiceMessages(
 			feed(talking, 25);
 			const wave = button.querySelector("span[aria-hidden=true]");
 			const bar = wave?.querySelector("i");
-			assert.ok(bar && Number.parseFloat(bar.style.height) > 10);
+			assert.ok(bar && Number.parseFloat(bar.style.height) > 4);
 			assert.equal(input.textContent, "");
 			feed(quiet, 62);
-			assert.equal(bar.style.height, "3px");
+			assert.equal(bar.style.height, "4px");
 			assert.equal(messages.length, phrase - 1);
 			feed(quiet, 9);
 			await waitFor(

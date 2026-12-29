@@ -1,15 +1,23 @@
 .microphone[aria-pressed="true"] {
-	color: #fff;
-	background: #b73944;
+	background: transparent;
+	box-shadow: none;
 }
-.microphone[aria-pressed="true"]:hover {
-	background: #9e303a;
+
+[data-top-bar="phone"]:has(.phoneMicrophone) {
+	position: relative;
 }
-@media (pointer: coarse) {
-	.microphone {
-		min-inline-size: 44px;
-		min-block-size: 44px;
-	}
+
+.phoneMicrophone {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	translate: -50% -50%;
+	pointer-events: auto;
+}
+
+.phoneMicrophone .microphone {
+	min-inline-size: 44px;
+	min-block-size: 44px;
 }
 
 .feedback:not([hidden]) {
@@ -37,15 +45,25 @@
 	display: flex;
 	align-items: center;
 	gap: 2px;
-	height: 20px;
+	height: 16px;
+	color: var(--semantic-color-icon-information);
 }
 .wave i {
 	width: 2px;
-	height: 3px;
+	height: 4px;
 	background: currentColor;
-	border-radius: 2px;
+	border-radius: 1px;
 	transition: height 60ms linear;
 }
+.wave i:nth-child(2),
+.wave i:nth-child(4) {
+	height: 8px;
+}
+
+.wave i:nth-child(3) {
+	height: 12px;
+}
+
 .setup {
 	display: flex;
 	align-items: center;
