@@ -93,10 +93,11 @@ it("filters known noise markers and standalone fillers without dropping dictated
 });
 
 const session = ids.session("session");
-it("stops recording when leaving the session and hides the mic outside sessions", () =>
+it("stops recording when leaving the session for a new chat", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "leave"));
 it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
+it("sends voice messages from a new chat's composer", () => testVoiceMessages({ workspace: PI_WORKSPACE }));
 
 it("stops a busy run before sending finalized dictation, without changing typed sends", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "interrupt"));
@@ -487,7 +488,8 @@ async function testVoiceMessages(
 				feed(talking, 20);
 				show({ workspace: PI_WORKSPACE });
 				await waitFor(() => assert.equal(stopped, true));
-				assert.equal(page.screen.queryByRole("button", { name: /listening|microphone|local voice/i }), null);
+				const newChatMic = await page.screen.findByRole("button", { name: /Start listening/ });
+				assert.equal(newChatMic.getAttribute("aria-pressed"), "false");
 				show(where);
 				const mic = await page.screen.findByRole("button", { name: /Start listening/ });
 				assert.equal(mic.getAttribute("aria-pressed"), "false");

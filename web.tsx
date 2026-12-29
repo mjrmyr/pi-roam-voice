@@ -16,13 +16,25 @@ export default defineFacet((_host, self) => {
 function VoiceControl({ where }: ComposerButtonProps) {
 	const me = useMe();
 	const { session, conversation } = where;
-	if (me?.kind !== "person" || !me.owner || !session || !conversation) return null;
-	return <Dictation key={`${session}/${conversation}`} session={session} conversation={conversation} />;
+	if (me?.kind !== "person" || !me.owner) return null;
+	if (!session || !conversation) return <Dictation chat={undefined} />;
+	return <ChatDictation key={`${session}/${conversation}`} session={session} conversation={conversation} />;
 }
 
-type Chat = Required<Pick<ComposerButtonProps["where"], "session" | "conversation">>;
+type ChatTarget = Required<Pick<ComposerButtonProps["where"], "session" | "conversation">>;
 
-function Dictation(target: Chat) {
+function useChat(target: ChatTarget) {
+	const conversation = useHeld(AgentConversation, target, [] as const);
+	const feed = conversation.kind === "ready" ? conversation.held : undefined;
+	const { overlap } = useAction(feed);
+	return { feed, overlap };
+}
+
+function ChatDictation(target: ChatTarget) {
+	return <Dictation chat={useChat(target)} />;
+}
+
+function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 	const composer = Composer.useActions();
 	const hold = useHeld(LocalSpeech, {}, [] as const);
 	const speech = hold.kind === "ready" ? hold.held : undefined;
@@ -58,13 +70,10 @@ function Dictation(target: Chat) {
 		if (result.kind === "done") setSetup(result.value);
 		else setSetup({ phase: "failed", message: "Could not start local voice setup" });
 	}
-	const conversation = useHeld(AgentConversation, target, [] as const);
-	const feed = conversation.kind === "ready" ? conversation.held : undefined;
-	const { overlap } = useAction(feed);
-	const latest = useRef({ feed, overlap });
+	const latestChat = useRef(chat);
 	useLayoutEffect(() => {
-		latest.current = { feed, overlap };
-	}, [feed, overlap]);
+		latestChat.current = chat;
+	}, [chat]);
 	const wave = useRef<HTMLSpanElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const current = useRef<AbortController | undefined>(undefined);
@@ -81,7 +90,8 @@ function Dictation(target: Chat) {
 			throw new Error("Switch to Pi to use voice");
 	}
 	function interruptAndSend(text: string): Promise<void> | undefined {
-		const { feed, overlap } = latest.current;
+		if (!latestChat.current) return;
+		const { feed, overlap } = latestChat.current;
 		const stop = feed?.can.stop?.abort;
 		const send = feed?.can.send?.submit;
 		const view = feed?.can.read?.view.value as ConversationView | null | undefined;

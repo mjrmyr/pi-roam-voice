@@ -16,7 +16,7 @@ Uninstall the plugin source **while the plugin is enabled** to remove its cached
 
 ## Dictation
 
-Tap the mic in the session composer on desktop or mobile. Speak once the waveform appears. About 1.25 seconds of silence sends the phrase to this chat and keeps the mic on. Tap again to send the last phrase and stop. Leaving the session or putting Pi in the background stops recording and cancels unsent speech.
+Tap the mic in the composer of a session or a new chat, on desktop or mobile. Speak once the waveform appears. About 1.25 seconds of silence sends the phrase to this chat and keeps the mic on. Tap again to send the last phrase and stop. Leaving the session or putting Pi in the background stops recording and cancels unsent speech.
 
 The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
 
