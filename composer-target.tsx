@@ -11,7 +11,7 @@ export type VoiceTarget = {
 	readonly where: MentionWhere;
 	readonly marker: HTMLElement;
 	readonly composer: ComposerActions;
-	sendWhileBusy(text: string): Promise<void> | undefined;
+	interruptAndSend(text: string): Promise<void> | undefined;
 };
 
 export function activeVoiceTarget(targets: ReadonlySet<VoiceTarget>): VoiceTarget | undefined {
@@ -64,17 +64,19 @@ function ComposerTarget({ where, targets }: { where: MentionWhere; targets: Set<
 			get composer() {
 				return latest.current.composer;
 			},
-			sendWhileBusy(text) {
+			interruptAndSend(text) {
 				const { composer, feed, overlap } = latest.current;
+				const stop = feed?.can.stop?.abort;
 				const send = feed?.can.send?.submit;
 				const view = feed?.can.read?.view.value as ConversationView | null | undefined;
 				const live = view?.docs["pi.live"] as LiveState | undefined;
-				if (!send || !live?.run) return undefined;
+				if (!stop || !send || !live?.run) return undefined;
 				if (!composer.insert([], { at: { start: 0, end: text.length } })) throw new Error("Check your draft");
 				const requestId = uuidv7();
-				return overlap((context) =>
-					send({ parts: [text], whenBusy: "steer", to: "agent", requestId }, context),
-				).then((result) => {
+				return overlap(async (context) => {
+					await stop(context);
+					await send({ parts: [text], whenBusy: "steer", to: "agent", requestId }, context);
+				}).then((result) => {
 					if (result.kind !== "failed") return;
 					composer.insert(composer.getValue().length ? `${text}\n\n` : text, { at: { start: 0, end: 0 } });
 					throw new Error(result.error);

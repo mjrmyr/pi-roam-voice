@@ -100,10 +100,10 @@ it("keeps listening only in the session created by the first voice message", () 
 it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 
-it("sends finalized dictation into a busy run without stopping it or changing typed sends", () =>
-	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "busy"));
+it("stops a busy run before sending finalized dictation, without changing typed sends", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "interrupt"));
 
-it("restores the combined message to the draft if sending fails", () =>
+it("restores the combined message to the draft if interrupting fails", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "refused"));
 
 it("offers the same top-bar microphone on phones", () =>
@@ -149,7 +149,7 @@ async function testVoiceMessages(
 		| "no-audio"
 		| "permission"
 		| "phone"
-		| "busy"
+		| "interrupt"
 		| "refused"
 		| "setup" = "send",
 ) {
@@ -184,9 +184,9 @@ async function testVoiceMessages(
 	const speechEndFrames = Math.ceil((speechEndPauseSeconds * sampleRate) / frameSize);
 	let quietFrames = 0;
 	let voiced = false;
-	const busy = mode === "busy" || mode === "refused";
+	const interrupt = mode === "interrupt" || mode === "refused";
 	const calls: string[] = [];
-	const { promise: submitting, resolve: finishSubmit } = Promise.withResolvers<void>();
+	const { promise: stopping, resolve: stoppedRun } = Promise.withResolvers<void>();
 	const fresh = where.session === undefined;
 	const destination = ids.session("destination");
 	const agentConversation: StandIn = {
@@ -195,7 +195,7 @@ async function testVoiceMessages(
 			host.serve(
 				AgentConversation,
 				() => ({
-					view: () => constant({ docs: { "pi.live": busy ? { run: {} } : {} } }),
+					view: () => constant({ docs: { "pi.live": interrupt ? { run: {} } : {} } }),
 					returned: () => constant([]),
 					compact: async () => null,
 					cancelCompaction: async () => null,
@@ -209,14 +209,14 @@ async function testVoiceMessages(
 					take: async () => false,
 					abort: async () => {
 						calls.push("stop");
-						assert.fail("Voice must not stop a busy run");
+						await stopping;
+						if (mode === "refused") throw new Error("Stop refused");
+						return null;
 					},
 					submit: async ({ parts, whenBusy, to }) => {
 						calls.push("send");
 						assert.equal(whenBusy, "steer");
 						assert.equal(to, "agent");
-						await submitting;
-						if (mode === "refused") throw new Error("Send refused");
 						messages.push(parts);
 						return null;
 					},
@@ -403,7 +403,7 @@ async function testVoiceMessages(
 		});
 		await waitFor(() => assert.ok(!button.hasAttribute("disabled")));
 		const input = page.screen.getByRole("textbox");
-		if (mode === "draft" || mode === "edited" || busy) {
+		if (mode === "draft" || mode === "edited" || interrupt) {
 			await page.user.type(input, "Before after");
 			const text = input.querySelector("[data-composer-text]")?.firstChild ?? input.firstChild;
 			assert.equal(text?.nodeType, Node.TEXT_NODE);
@@ -555,31 +555,31 @@ async function testVoiceMessages(
 			assert.deepEqual(messages, []);
 			return;
 		}
-		if (busy) {
+		if (interrupt) {
 			feed(talking, 25);
 			await waitFor(() => assert.ok(audioCalls >= 3));
 			assert.equal(input.textContent, "Before after");
-			assert.deepEqual(calls, [], "audio before the final endpoint must not send");
+			assert.deepEqual(calls, [], "audio before the final endpoint must not interrupt");
 			if (mode === "refused") button.click();
 			else feed(quiet, 71);
-			await waitFor(() => assert.deepEqual(calls, ["send"]));
-			assert.deepEqual(messages, [], "the test submit has not settled");
+			await waitFor(() => assert.deepEqual(calls, ["stop"]));
+			assert.deepEqual(messages, [], "send must wait for Stop to settle");
 			assert.equal(input.textContent, "");
 			await page.user.type(input, "Typed");
-			finishSubmit();
+			stoppedRun();
 			if (mode === "refused") {
 				await page.screen.findByRole("alert");
 				assert.match(input.textContent ?? "", /^Before Phrase 1 after\s*Typed$/);
-				assert.deepEqual(calls, ["send"]);
+				assert.deepEqual(calls, ["stop"]);
 				assert.deepEqual(messages, []);
 				return;
 			}
 			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"]]));
-			assert.deepEqual(calls, ["send"]);
+			assert.deepEqual(calls, ["stop", "send"]);
 			assert.equal(input.textContent, "Typed", "dictation must not send or erase later draft edits");
 			await page.user.type(input, "{Enter}");
 			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"], ["Typed"]]));
-			assert.deepEqual(calls, ["send"], "text sends use the normal composer");
+			assert.deepEqual(calls, ["stop", "send"], "text sends use the normal composer");
 			assert.deepEqual(page.errors, []);
 			return;
 		}
@@ -625,7 +625,7 @@ async function testVoiceMessages(
 		assert.deepEqual(messages, [["Phrase 1"], ["Phrase 2"], ["Phrase 3"]]);
 		assert.deepEqual(page.errors, []);
 	} finally {
-		finishSubmit();
+		stoppedRun();
 		Reflect.deleteProperty(document, "hidden");
 		Reflect.deleteProperty(globalThis, "AudioContext");
 		if (composerRects) Object.defineProperty(HTMLElement.prototype, "getClientRects", composerRects);
