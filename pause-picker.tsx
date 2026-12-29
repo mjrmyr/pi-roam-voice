@@ -1,4 +1,4 @@
-import type { FacetSelf } from "@earendil-works/pi-roam/v1";
+import { type FacetSelf, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	PreferenceChoice,
 	type PreferenceControlProps,
@@ -17,6 +17,7 @@ const messages = voicePlugin.messages({
 });
 
 export function registerPausePicker(self: FacetSelf) {
+	self.contribute(Translations, messages.translations);
 	preferenceView(self, {
 		preference: PauseBeforeSending,
 		title: messages.message("pause"),
