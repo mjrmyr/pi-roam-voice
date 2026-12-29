@@ -104,7 +104,6 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 	const [error, setError] = useState("");
 	const [starting, setStarting] = useState(false);
 	const [finishing, setFinishing] = useState(false);
-	const [interrupting, setInterrupting] = useState(false);
 	useLayoutEffect(() => () => current.current?.abort(), []);
 
 	async function start() {
@@ -226,20 +225,13 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 						return;
 					}
 					const message = composer.getValue();
-					const interrupted =
-						message.length === 1 && typeof message[0] === "string"
-							? target.interruptAndSend(message[0])
-							: undefined;
-					if (!interrupted) {
+					const sending =
+						message.length === 1 && typeof message[0] === "string" ? target.sendWhileBusy(message[0]) : undefined;
+					if (!sending) {
 						composer.submit();
 						return;
 					}
-					setInterrupting(true);
-					try {
-						await interrupted;
-					} finally {
-						setInterrupting(false);
-					}
+					await sending;
 				})
 				.catch((reason) => fail(reason instanceof Error ? reason.message : String(reason)));
 		}
@@ -314,12 +306,7 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 			<div
 				className={styles.feedback}
 				hidden={
-					!confirmSetup &&
-					!installing &&
-					setup?.phase !== "failed" &&
-					setup?.phase !== "unsupported" &&
-					!interrupting &&
-					!error
+					!confirmSetup && !installing && setup?.phase !== "failed" && setup?.phase !== "unsupported" && !error
 				}
 			>
 				{needsSetup && confirmSetup && (
@@ -339,7 +326,6 @@ function Dictation({ targets }: { targets: ReadonlySet<VoiceTarget> }) {
 						{setup.message}
 					</span>
 				)}
-				{interrupting && <output className={styles.status}>Interrupting Pi…</output>}
 				{error && (
 					<span role="alert" className={styles.error}>
 						{error}

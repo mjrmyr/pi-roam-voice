@@ -24,7 +24,7 @@ The CPU worker loads on first use and exits after three minutes idle. Internal l
 
 If the input already has a draft when you turn on the mic, the first finished phrase goes at the caret and sends together with the draft. If you edit the draft while listening, voice stops instead of sending your edits.
 
-When an automatic voice message contains only text and Pi is working, the plugin stops the current run, waits for it to stop, then sends the message. If stopping or sending fails, the message goes back into the draft. Stop can also return queued messages to their authors' drafts; it does not undo work Pi already did. Drafts with items like files or mentions use Pi's normal send behavior, as do manually sent messages.
+When an automatic voice message contains only text and Pi is working, Voice sends it without stopping the run. Pi takes the message at its next step. If sending fails, the message goes back into the draft. Drafts with items like files or mentions use Pi's normal send behavior, as do manually sent messages.
 
 The Pi owner can record from a connected device. The device sends 16 kHz mono audio to the Pi server. The server transcribes it without saving audio. Only the text goes to the chat.
 
