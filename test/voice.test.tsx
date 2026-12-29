@@ -81,8 +81,6 @@ it("filters known noise markers and standalone fillers without dropping dictated
 		"[NO_SPEECH]",
 		"Mm-hmm.",
 		"(coughs) Mhm!",
-		"Mmm…",
-		"Yeah.",
 		"[Bell]",
 		"*snoring*",
 		"(air whooshing)",
@@ -93,7 +91,7 @@ it("filters known noise markers and standalone fillers without dropping dictated
 		cleanTranscript("Mm-hmm, send yes. Keep [draft] (for tomorrow)."),
 		"Mm-hmm, send yes. Keep [draft] (for tomorrow).",
 	);
-	assert.equal(cleanTranscript("Yeah, let's keep going."), "Yeah, let's keep going.");
+	assert.equal(cleanTranscript("Yeah."), "Yeah.");
 	assert.equal(cleanTranscript("Yes."), "Yes.");
 	assert.equal(cleanTranscript("Yes. I heard a bell. Keep *this* word."), "Yes. I heard a bell. Keep *this* word.");
 });

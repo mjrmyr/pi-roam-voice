@@ -127,7 +127,7 @@ export class Recognizer {
 			join(this.root, executableName),
 			["serve", "--with-parent", "--data", join(this.root, "models")],
 			{
-				env: { ...process.env, HOST: "127.0.0.1", PORT: "0", VOICE_TOKEN: token },
+				env: { VOICE_VAD_THRESHOLD: "0.65", ...process.env, HOST: "127.0.0.1", PORT: "0", VOICE_TOKEN: token },
 			},
 		);
 		this.child = child;
