@@ -9,6 +9,8 @@ import { Composer, type ComposerHandle } from "@earendil-works/pi-roam/v1/web/tr
 import { waitFor } from "@testing-library/dom";
 import { createRef } from "react";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
+import { VoiceDictation } from "../contract.web.ts";
+
 import { LocalSpeech } from "../own.ts";
 import { PauseBeforeSending } from "../pause.ts";
 import { SpeechFrames } from "../resample.ts";
@@ -103,6 +105,9 @@ it("matches whole stop phrases regardless of punctuation or case", () => {
 });
 
 const session = ids.session("session");
+it("uses the same microphone for notes without sending a chat message", () =>
+	testVoiceMessages({ workspace: session }, "note"));
+
 it("uses normal Send in a busy chat when stop phrases are on and the dictation is a sentence", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "steer"));
 it("stops a busy agent on a default stop phrase without sending or changing the draft", () =>
@@ -156,6 +161,7 @@ it("requires confirmation for the one-time voice setup and does not start the mi
 async function testVoiceMessages(
 	where: MentionWhere,
 	mode:
+		| "note"
 		| "send"
 		| "leave"
 		| "long-pause"
@@ -176,6 +182,7 @@ async function testVoiceMessages(
 		| "setup" = "send",
 ) {
 	const messages: unknown[] = [];
+	const note: string[] = [];
 	let transcription = 0;
 	let setupCalls = 0;
 	let setupPolls = 0;
@@ -312,6 +319,17 @@ async function testVoiceMessages(
 	try {
 		const composer = createRef<ComposerHandle>();
 		function show(target: MentionWhere) {
+			if (mode === "note") {
+				page.render(
+					<VoiceDictation
+						target="note"
+						onPhrase={(text) => {
+							note.push(text);
+						}}
+					/>,
+				);
+				return;
+			}
 			page.render(
 				<Composer
 					ref={composer}
@@ -341,7 +359,9 @@ async function testVoiceMessages(
 			assert.equal(audioCalls, 0);
 			return;
 		}
-		const button = await page.screen.findByRole("button", { name: /Start listening/ });
+		const button = await page.screen.findByRole("button", {
+			name: mode === "note" ? "Dictate into note" : /Start listening/,
+		});
 		if (mode === "phone") assert.equal(page.screen.queryByRole("button", { name: "More" }), null);
 		const prototype = Object.getPrototypeOf(button) as HTMLButtonElement;
 		Object.defineProperty(prototype, "getClientRects", { value: () => [{}], configurable: true });
@@ -407,6 +427,28 @@ async function testVoiceMessages(
 			configurable: true,
 		});
 		await waitFor(() => assert.ok(!button.hasAttribute("disabled")));
+		function feed(frame: Float32Array, count: number) {
+			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
+			for (let index = 0; index < count; index++)
+				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => nativeFrame } });
+		}
+		if (mode === "note") {
+			button.click();
+			await waitFor(() => assert.ok(processor.onaudioprocess));
+			feed(quiet, 1);
+			await page.screen.findByRole("button", { name: "Stop dictation" });
+			assert.ok(button.querySelector("i"));
+			feed(talking, 25);
+			feed(quiet, 71);
+			await waitFor(() => assert.deepEqual(note, ["Phrase 1"]));
+			feed(talking, 20);
+			button.click();
+			await waitFor(() => assert.deepEqual(note, ["Phrase 1", "Phrase 2"]));
+			await page.screen.findByRole("button", { name: "Dictate into note" });
+			assert.deepEqual(messages, []);
+			assert.equal(stopped, true);
+			return;
+		}
 		const input = page.screen.getByRole("textbox");
 		if (mode === "draft" || interrupt || command) {
 			await page.user.type(input, "Before after");
@@ -422,11 +464,7 @@ async function testVoiceMessages(
 			assert.notEqual(input.textContent, pastedText);
 			assert.ok(input.textContent);
 		}
-		function feed(frame: Float32Array, count: number) {
-			const nativeFrame = new Float32Array((frame.length * nativeRate) / sampleRate).fill(frame[0]);
-			for (let index = 0; index < count; index++)
-				processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => nativeFrame } });
-		}
+
 		button.click();
 		await page.screen.findByRole("button", { name: "Cancel microphone startup" });
 		assert.ok(!page.screen.queryByText("Starting mic…"));

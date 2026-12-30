@@ -2,6 +2,9 @@
 	"name": "mjrmyr-pi-roam-voice",
 	"version": "0.3.0",
 	"type": "module",
+	"exports": {
+		"./contract.web": "./contract.web.ts"
+	},
 	"engines": {
 		"node": ">=26.15.1"
 	},

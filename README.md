@@ -16,17 +16,17 @@ Uninstall the plugin source **while the plugin is enabled** to remove its cached
 
 ## Dictation
 
-Tap the mic in the composer of a session or a new chat, on desktop or mobile. Speak once the waveform appears. By default, about 1.25 seconds of silence sends the phrase and keeps the mic on. To change it, open **Your settings → Preferences → Voice dictation → Pause before sending**. The change applies the next time you turn on the mic. Tap again to send the last phrase and stop. Leaving the session, switching away from the Pi window, or hiding the tab stops recording and cancels unsent speech.
+Tap the mic in a chat composer or a Knowledge note, on desktop or mobile. In a note, finished phrases go at the caret without sending a chat message. Speak once the waveform appears. By default, about 1.25 seconds of silence sends the phrase and keeps the mic on. To change it, open **Your settings → Preferences → Voice dictation → Pause before sending**. The change applies the next time you turn on the mic. Tap again to finish the last phrase and stop. Leaving the session, switching away from the Pi window, or hiding the tab stops recording and cancels unsent speech.
 
 The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
 
-Each finished phrase goes at the caret and sends with the current draft, including any text or quotes you added while the mic was on.
+In chat, each finished phrase goes at the caret and sends with the current draft, including any text or quotes you added while the mic was on.
 
 When an automatic voice message contains only text and Pi is working, the plugin stops the current run, waits for it to stop, then sends the message. If stopping or sending fails, the message goes back into the draft. Stop can also return queued messages to their authors' drafts; it does not undo work Pi already did. Drafts with items like files or mentions use Pi's normal send behavior, as do manually sent messages.
 
 To interrupt only on a command, turn on **Use stop phrases** under **Your settings → Preferences → Voice dictation**. While Pi is working, say **wait**, **no**, or **stop** on its own to stop the current run without sending a message. Other dictation goes through the normal Send action. Open **Stop phrases** to add or remove phrases.
 
-The Pi owner can record from a connected device. The device sends 16 kHz mono audio to the Pi server. The server transcribes it without saving audio. Only the text goes to the chat.
+The Pi owner can record from a connected device. The device sends 16 kHz mono audio to the Pi server. The server transcribes it without saving audio. Only the text is saved.
 
 The helper is [Mario Zechner’s `pi-speech`](https://github.com/badlogic/pi-roam-voice/tree/73ac44f1bdf9a855eb6e578b295ac4129e87b6ff/speech) (`LICENSE.pi-speech`; [upstream third-party notices](https://github.com/badlogic/pi-roam-voice/blob/73ac44f1bdf9a855eb6e578b295ac4129e87b6ff/THIRD-PARTY-NOTICES.md)). It uses MIT-licensed [Silero VAD](https://github.com/snakers4/silero-vad) and CC BY 4.0 [NVIDIA Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3).
 
