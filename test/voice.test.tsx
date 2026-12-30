@@ -9,8 +9,8 @@ import { Composer, type ComposerHandle } from "@earendil-works/pi-roam/v1/web/tr
 import { waitFor } from "@testing-library/dom";
 import { createRef } from "react";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
+import { WhenPiIsWorking } from "../busy-dictation.ts";
 import { VoiceDictation } from "../contract.web.ts";
-
 import { LocalSpeech } from "../own.ts";
 import { PauseBeforeSending } from "../pause.ts";
 import { SpeechFrames } from "../resample.ts";
@@ -110,6 +110,10 @@ it("uses the same microphone for notes without sending a chat message", () =>
 
 it("uses normal Send in a busy chat when stop phrases are on and the dictation is a sentence", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "steer"));
+it("sends a would-be stop phrase normally in a busy chat when stop phrases are off", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "steer-without-commands"));
+it("can stop and send ordinary dictation with stop phrases on", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "interrupt-with-commands"));
 it("stops a busy agent on a default stop phrase without sending or changing the draft", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "default-stop-phrase"));
 it("stops a busy agent on a custom stop phrase", () =>
@@ -178,6 +182,8 @@ async function testVoiceMessages(
 		| "widget-update"
 		| "phone"
 		| "steer"
+		| "steer-without-commands"
+		| "interrupt-with-commands"
 		| "default-stop-phrase"
 		| "custom-stop-phrase"
 		| "idle-stop-phrase"
@@ -193,14 +199,17 @@ async function testVoiceMessages(
 	let audioCalls = 0;
 	let quietFrames = 0;
 	let voiced = false;
-	const interrupt = mode === "interrupt" || mode === "refused";
+	const interrupt = mode === "interrupt" || mode === "interrupt-with-commands" || mode === "refused";
+	const steer = mode === "steer" || mode === "steer-without-commands";
 	const command = mode === "default-stop-phrase" || mode === "custom-stop-phrase";
-	const stopPhraseMode = command || mode === "steer" || mode === "idle-stop-phrase";
-	const busy = interrupt || command || mode === "steer";
+	const stopPhrasesEnabled =
+		command || mode === "steer" || mode === "interrupt-with-commands" || mode === "idle-stop-phrase";
+	const usesComposerSend = steer || mode === "idle-stop-phrase";
+	const busy = interrupt || command || steer;
 	const dictated =
 		mode === "steer"
 			? "Wait for the tests."
-			: mode === "default-stop-phrase" || mode === "idle-stop-phrase"
+			: mode === "default-stop-phrase" || mode === "idle-stop-phrase" || mode === "steer-without-commands"
 				? "No."
 				: mode === "custom-stop-phrase"
 					? "Pi, hold on!"
@@ -251,7 +260,8 @@ async function testVoiceMessages(
 			as: { person: ids.person("owner"), name: "Owner", owner: true },
 			preferences: [
 				[PauseBeforeSending, expectedPauseSeconds],
-				[UseStopPhrases, stopPhraseMode],
+				[UseStopPhrases, stopPhrasesEnabled],
+				...(steer || mode === "custom-stop-phrase" ? [[WhenPiIsWorking, "send-normally"] as const] : []),
 				[StopPhrases, mode === "custom-stop-phrase" ? ["Pi hold on"] : StopPhrases.default],
 			],
 			tree: {
@@ -340,7 +350,7 @@ async function testVoiceMessages(
 					key={target.workspace}
 					draft={target.workspace}
 					send={async (parts, how) => {
-						if (stopPhraseMode) {
+						if (usesComposerSend) {
 							assert.deepEqual(how, { whenBusy: "steer", to: "agent" });
 							calls.push("composer send");
 						}
@@ -577,7 +587,7 @@ async function testVoiceMessages(
 			await waitFor(() => assert.deepEqual(messages, [["> Quoted reply\n\nPhrase 1"], ["Phrase 2"]]));
 			return;
 		}
-		if (stopPhraseMode) {
+		if (command || usesComposerSend) {
 			feed(talking, 25);
 			await waitFor(() => assert.ok(audioCalls >= 3));
 			assert.deepEqual(calls, [], "no stop before the phrase is finalized");

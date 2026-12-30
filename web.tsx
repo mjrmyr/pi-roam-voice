@@ -13,6 +13,7 @@ import {
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useRef, useState } from "react";
+import { WhenPiIsWorking } from "./busy-dictation.ts";
 import { VoiceDictation } from "./contract.web.ts";
 import { DictationControl, VoiceDictationControl } from "./dictation-control.tsx";
 import { matchesStopPhrase, StopPhrases, UseStopPhrases } from "./stop-phrases.ts";
@@ -47,13 +48,14 @@ function ChatDictation(target: ChatTarget) {
 
 function ChatVoice({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 	const composer = Composer.useActions();
+	const [whenPiIsWorking] = usePreference(WhenPiIsWorking);
 	const [stopPhrasesEnabled] = usePreference(UseStopPhrases);
 	const [stopPhrases] = usePreference(StopPhrases);
 	const [interrupting, setInterrupting] = useState(false);
-	const latest = useRef({ chat, stopPhrasesEnabled, stopPhrases });
+	const latest = useRef({ chat, whenPiIsWorking, stopPhrasesEnabled, stopPhrases });
 	useLayoutEffect(() => {
-		latest.current = { chat, stopPhrasesEnabled, stopPhrases };
-	}, [chat, stopPhrasesEnabled, stopPhrases]);
+		latest.current = { chat, whenPiIsWorking, stopPhrasesEnabled, stopPhrases };
+	}, [chat, whenPiIsWorking, stopPhrasesEnabled, stopPhrases]);
 	function busyChat() {
 		const chat = latest.current.chat;
 		const view = chat?.feed?.can.read?.view.value as ConversationView | null | undefined;
@@ -99,14 +101,14 @@ function ChatVoice({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 			.finally(() => setInterrupting(false));
 	}
 	async function submitPhrase(text: string, signal: AbortSignal) {
-		const stopPhraseMode = latest.current.stopPhrasesEnabled;
-		if (stopPhraseMode && (await stopAgent(text))) return;
+		const { stopPhrasesEnabled, whenPiIsWorking } = latest.current;
+		if (stopPhrasesEnabled && (await stopAgent(text))) return;
 		if (signal.aborted) return;
 		if (!composer.insert(text, { at: "caret", space: true }))
 			throw new Error("Could not insert dictation into the draft");
 		const message = composer.getValue();
 		const interrupted =
-			!stopPhraseMode && message.length === 1 && typeof message[0] === "string"
+			whenPiIsWorking === "stop-and-send" && message.length === 1 && typeof message[0] === "string"
 				? interruptAndSend(message[0])
 				: undefined;
 		if (interrupted) await interrupted;

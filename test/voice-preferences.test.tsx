@@ -6,6 +6,7 @@ import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { RowList, useMessageText, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { PreferenceViews } from "@earendil-works/pi-roam/v1/web/preferences";
 import { waitFor } from "@testing-library/dom";
+import { WhenPiIsWorking } from "../busy-dictation.ts";
 import { PauseBeforeSending } from "../pause.ts";
 import { StopPhrases, UseStopPhrases } from "../stop-phrases.ts";
 import voice from "../web.tsx";
@@ -42,7 +43,7 @@ function PauseLabels() {
 	);
 }
 
-it("saves the stop phrase switch and custom list from Preferences", async () => {
+it("saves the busy dictation behavior separately from the stop phrase settings", async () => {
 	const page = await pageStandIns(
 		{
 			builtIns: ["things", "preferences", "transcript"],
@@ -51,11 +52,18 @@ it("saves the stop phrase switch and custom list from Preferences", async () => 
 		context,
 	);
 	try {
-		page.render(<StopPhraseRows />);
+		page.render(<DictationRows />);
 		const toggle = await page.screen.findByRole("switch", { name: /Use stop phrases/ });
+		assert.equal(toggle.getAttribute("aria-checked"), "false");
+		const whenBusy = await page.screen.findByRole("button", { name: /^When Pi is working/ });
+		assert.match(whenBusy.textContent ?? "", /Stop and send/);
+		await page.user.click(whenBusy);
+		await page.user.click(await page.screen.findByRole("menuitemradio", { name: "Send normally" }));
+		await waitFor(() => assert.match(whenBusy.textContent ?? "", /Send normally/));
 		assert.equal(toggle.getAttribute("aria-checked"), "false");
 		await page.user.click(toggle);
 		await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "true"));
+		assert.match(whenBusy.textContent ?? "", /Send normally/);
 		assert.equal(page.screen.queryByRole("textbox"), null);
 		const phrasesRow = await page.screen.findByRole("button", { name: /^Stop phrases/ });
 		assert.match(phrasesRow.textContent ?? "", /3 phrases/);
@@ -79,6 +87,7 @@ it("saves the stop phrase switch and custom list from Preferences", async () => 
 			assert.deepEqual(
 				writes.map(({ args }) => args),
 				[
+					{ version: 1, value: "send-normally" },
 					{ version: 1, value: true },
 					{ version: 1, value: ["Pi hold on", "Pause there"] },
 				],
@@ -91,14 +100,14 @@ it("saves the stop phrase switch and custom list from Preferences", async () => 
 	}
 });
 
-function StopPhraseRows() {
+function DictationRows() {
 	const views = useRegistry(PreferenceViews);
 	const text = useMessageText();
 	return (
 		<RowList>
 			{views
-				?.filter(
-					({ preference }) => preference.name === StopPhrases.name || preference.name === UseStopPhrases.name,
+				?.filter(({ preference }) =>
+					[WhenPiIsWorking.name, UseStopPhrases.name, StopPhrases.name].includes(preference.name),
 				)
 				.map(({ preference, title, description, component: Row }) => (
 					<Row key={preference.name} label={text(title)} description={description && text(description)} />

@@ -18,6 +18,7 @@ import {
 	usePreference,
 } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useState } from "react";
+import { WhenPiIsWorking } from "./busy-dictation.ts";
 import { PauseBeforeSending, pauseChoices } from "./pause.ts";
 import { voicePlugin } from "./plugin.ts";
 import { matchesStopPhrase, StopPhrases, UseStopPhrases } from "./stop-phrases.ts";
@@ -27,8 +28,12 @@ const messages = voicePlugin.messages({
 		group: "Voice dictation",
 		pause: "Pause before sending",
 		description: "How long to wait after you stop speaking. Applies the next time you turn on the mic.",
+		whenPiIsWorking: "When Pi is working",
+		whenPiIsWorkingHint: "Choose how to send dictated text while Pi is working.",
+		stopAndSend: "Stop and send",
+		sendNormally: "Send normally",
 		useStopPhrases: "Use stop phrases",
-		useStopPhrasesHint: "When on, only a stop phrase interrupts Pi. Other dictation works like pressing Send.",
+		useStopPhrasesHint: "Say a stop phrase on its own to stop Pi without sending a message.",
 		stopPhrases: "Stop phrases",
 		stopPhrasesHint: "Say a phrase on its own while Pi is working to stop it.",
 		phraseCount: (count: number) => (count === 1 ? "1 phrase" : `${count} phrases`),
@@ -49,6 +54,13 @@ export function registerVoicePreferences(self: FacetSelf) {
 		group: messages.message("group"),
 		description: messages.message("description"),
 		component: PausePicker,
+	});
+	preferenceView(self, {
+		preference: WhenPiIsWorking,
+		title: messages.message("whenPiIsWorking"),
+		group: messages.message("group"),
+		description: messages.message("whenPiIsWorkingHint"),
+		component: BusyDictationPicker,
 	});
 	preferenceView(self, {
 		preference: UseStopPhrases,
@@ -74,6 +86,22 @@ function PausePicker(props: PreferenceControlProps) {
 			value={value}
 			onPick={set}
 			options={pauseChoices.map((seconds) => ({ value: seconds, label: `${seconds} s` }))}
+		/>
+	);
+}
+
+function BusyDictationPicker(props: PreferenceControlProps) {
+	const [value, set] = usePreference(WhenPiIsWorking);
+	const { t } = useMessages(messages);
+	return (
+		<PreferenceChoice
+			{...props}
+			value={value}
+			onPick={set}
+			options={[
+				{ value: "stop-and-send", label: t("stopAndSend") },
+				{ value: "send-normally", label: t("sendNormally") },
+			]}
 		/>
 	);
 }
