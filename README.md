@@ -20,7 +20,7 @@ Tap the mic in the composer of a session or a new chat, on desktop or mobile. Sp
 
 The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
 
-If the input already has a draft when you turn on the mic, the first finished phrase goes at the caret and sends together with the draft. If you edit the draft while listening, voice stops instead of sending your edits.
+Each finished phrase goes at the caret and sends with the current draft, including any text or quotes you added while the mic was on.
 
 When an automatic voice message contains only text and Pi is working, the plugin stops the current run, waits for it to stop, then sends the message. If stopping or sending fails, the message goes back into the draft. Stop can also return queued messages to their authors' drafts; it does not undo work Pi already did. Drafts with items like files or mentions use Pi's normal send behavior, as do manually sent messages.
 

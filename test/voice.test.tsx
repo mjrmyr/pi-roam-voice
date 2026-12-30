@@ -5,8 +5,9 @@ import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
-import { Composer } from "@earendil-works/pi-roam/v1/web/transcript";
+import { Composer, type ComposerHandle } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
+import { createRef } from "react";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
 import { LocalSpeech } from "../own.ts";
 import { PauseBeforeSending } from "../pause.ts";
@@ -134,8 +135,8 @@ it("auto-sends dictation at the caret of an existing draft", () =>
 it("sends a long paste with the dictation through the composer", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "paste"));
 
-it("does not auto-send edits made after voice starts", () =>
-	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "edited"));
+it("sends a quote added while the mic is on and keeps listening", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "quote"));
 
 it("shows when a browser grants permission but delivers no audio", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "no-audio"));
@@ -156,7 +157,7 @@ async function testVoiceMessages(
 		| "leave"
 		| "long-pause"
 		| "draft"
-		| "edited"
+		| "quote"
 		| "paste"
 		| "filler"
 		| "no-audio"
@@ -305,9 +306,11 @@ async function testVoiceMessages(
 		context,
 	);
 	try {
+		const composer = createRef<ComposerHandle>();
 		function show(target: MentionWhere) {
 			page.render(
 				<Composer
+					ref={composer}
 					key={target.workspace}
 					draft={target.workspace}
 					send={async (parts, how) => {
@@ -400,7 +403,7 @@ async function testVoiceMessages(
 		});
 		await waitFor(() => assert.ok(!button.hasAttribute("disabled")));
 		const input = page.screen.getByRole("textbox");
-		if (mode === "draft" || mode === "edited" || interrupt || command) {
+		if (mode === "draft" || interrupt || command) {
 			await page.user.type(input, "Before after");
 			const text = input.querySelector("[data-composer-text]")?.firstChild ?? input.firstChild;
 			assert.equal(text?.nodeType, Node.TEXT_NODE);
@@ -483,14 +486,16 @@ async function testVoiceMessages(
 			assert.deepEqual(page.errors, []);
 			return;
 		}
-		if (mode === "edited") {
-			await page.user.type(input, " later");
+		if (mode === "quote") {
+			assert.ok(composer.current);
+			composer.current.insert("> Quoted reply\n\n");
 			feed(talking, 25);
 			feed(quiet, 71);
-			const alert = await page.screen.findByRole("alert");
-			assert.match(alert.textContent ?? "", /Draft changed/);
-			assert.equal(input.textContent, "Before after later");
-			assert.deepEqual(messages, []);
+			await waitFor(() => assert.deepEqual(messages, [["> Quoted reply\n\nPhrase 1"]]));
+			assert.equal(button.getAttribute("aria-pressed"), "true");
+			feed(talking, 25);
+			feed(quiet, 71);
+			await waitFor(() => assert.deepEqual(messages, [["> Quoted reply\n\nPhrase 1"], ["Phrase 2"]]));
 			return;
 		}
 		if (stopPhraseMode) {

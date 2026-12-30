@@ -143,7 +143,6 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 	}
 	async function start() {
 		if (!speech || setup?.phase !== "ready") return;
-		let draftBeforePhrase = composer.getValue();
 		const controller = new AbortController();
 		current.current = controller;
 		const { signal } = controller;
@@ -181,15 +180,8 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 					const stopPhraseMode = latest.current.stopPhrasesEnabled;
 					if (stopPhraseMode && (await stopAgent(text))) return;
 					if (signal.aborted) return;
-					const draft = composer.getValue();
-					if (
-						draft.length !== draftBeforePhrase.length ||
-						draft.some((part, index) => part !== draftBeforePhrase[index])
-					)
-						throw new Error("Draft changed · voice stopped");
 					if (!composer.insert(text, { at: "caret", space: true }))
 						throw new Error("Could not insert dictation into the draft");
-					draftBeforePhrase = [];
 					const message = composer.getValue();
 					const interrupted =
 						!stopPhraseMode && message.length === 1 && typeof message[0] === "string"
