@@ -20,7 +20,7 @@ Tap the mic in a chat composer or a Knowledge note, on desktop or mobile. In a n
 
 The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
 
-In chat, each finished phrase goes at the caret and sends with the current draft, including any text or quotes you added while the mic was on.
+In chat, each finished phrase goes at the caret and sends with the current draft, including any text or quotes you added while the mic was on. Turn off **Keep mic on after sending** in **Voice dictation** to stop listening after one dictated chat message. This does not affect dictation in notes or stop phrases.
 
 Under **Your settings → Preferences → Voice dictation → When Pi is working**, choose **Stop and send** (the default) or **Send normally**. **Stop and send** waits for the current run to stop before sending a text-only voice message. If stopping or sending fails, the message goes back into the draft. Stop can also return queued messages to their authors' drafts; it does not undo work Pi already did. **Send normally** works like pressing **Send**, not **Queue**. Drafts with files or mentions and manually sent messages still use the normal send behavior.
 

@@ -7,6 +7,7 @@ import { RowList, useMessageText, useRegistry } from "@earendil-works/pi-roam/v1
 import { PreferenceViews } from "@earendil-works/pi-roam/v1/web/preferences";
 import { waitFor } from "@testing-library/dom";
 import { WhenPiIsWorking } from "../busy-dictation.ts";
+import { KeepMicOnAfterSending } from "../keep-mic-on.ts";
 import { PauseBeforeSending } from "../pause.ts";
 import { StopPhrases, UseStopPhrases } from "../stop-phrases.ts";
 import voice from "../web.tsx";
@@ -43,7 +44,7 @@ function PauseLabels() {
 	);
 }
 
-it("saves the busy dictation behavior separately from the stop phrase settings", async () => {
+it("saves the voice dictation settings independently", async () => {
 	const page = await pageStandIns(
 		{
 			builtIns: ["things", "preferences", "transcript"],
@@ -53,6 +54,10 @@ it("saves the busy dictation behavior separately from the stop phrase settings",
 	);
 	try {
 		page.render(<DictationRows />);
+		const keepMicOn = await page.screen.findByRole("switch", { name: /Keep mic on after sending/ });
+		assert.equal(keepMicOn.getAttribute("aria-checked"), "true");
+		await page.user.click(keepMicOn);
+		await waitFor(() => assert.equal(keepMicOn.getAttribute("aria-checked"), "false"));
 		const toggle = await page.screen.findByRole("switch", { name: /Use stop phrases/ });
 		assert.equal(toggle.getAttribute("aria-checked"), "false");
 		const whenBusy = await page.screen.findByRole("button", { name: /^When Pi is working/ });
@@ -87,6 +92,7 @@ it("saves the busy dictation behavior separately from the stop phrase settings",
 			assert.deepEqual(
 				writes.map(({ args }) => args),
 				[
+					{ version: 1, value: false },
 					{ version: 1, value: "send-normally" },
 					{ version: 1, value: true },
 					{ version: 1, value: ["Pi hold on", "Pause there"] },
@@ -107,7 +113,9 @@ function DictationRows() {
 		<RowList>
 			{views
 				?.filter(({ preference }) =>
-					[WhenPiIsWorking.name, UseStopPhrases.name, StopPhrases.name].includes(preference.name),
+					[KeepMicOnAfterSending.name, WhenPiIsWorking.name, UseStopPhrases.name, StopPhrases.name].includes(
+						preference.name,
+					),
 				)
 				.map(({ preference, title, description, component: Row }) => (
 					<Row key={preference.name} label={text(title)} description={description && text(description)} />

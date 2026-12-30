@@ -17,7 +17,12 @@ export function VoiceDictationControl(props: DictationProps) {
 	return <DictationControl {...props} />;
 }
 
-export function DictationControl({ target, onPhrase }: DictationProps) {
+type DictationControlProps = {
+	target: DictationProps["target"];
+	onPhrase: (text: string, signal: AbortSignal, stopListening: () => void) => void | Promise<void>;
+};
+
+export function DictationControl({ target, onPhrase }: DictationControlProps) {
 	const latestPhrase = useRef(onPhrase);
 	useLayoutEffect(() => {
 		latestPhrase.current = onPhrase;
@@ -90,6 +95,9 @@ export function DictationControl({ target, onPhrase }: DictationProps) {
 		setStarting(true);
 		setStop(() => () => controller.abort());
 		let pending = Promise.resolve();
+		function stopListening() {
+			controller.abort();
+		}
 		function fail(message: string) {
 			if (signal.aborted) return;
 			controller.abort();
@@ -131,7 +139,7 @@ export function DictationControl({ target, onPhrase }: DictationProps) {
 					stopIfBackgrounded();
 					if (signal.aborted) return;
 					checkTargetVisible();
-					await latestPhrase.current(text, signal);
+					await latestPhrase.current(text, signal, stopListening);
 				})
 				.catch((reason) => fail(reason.message));
 		}

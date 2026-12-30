@@ -16,6 +16,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { WhenPiIsWorking } from "./busy-dictation.ts";
 import { VoiceDictation } from "./contract.web.ts";
 import { DictationControl, VoiceDictationControl } from "./dictation-control.tsx";
+import { KeepMicOnAfterSending } from "./keep-mic-on.ts";
 import { matchesStopPhrase, StopPhrases, UseStopPhrases } from "./stop-phrases.ts";
 import styles from "./voice.module.css";
 import { registerVoicePreferences } from "./voice-preferences.tsx";
@@ -49,13 +50,14 @@ function ChatDictation(target: ChatTarget) {
 function ChatVoice({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 	const composer = Composer.useActions();
 	const [whenPiIsWorking] = usePreference(WhenPiIsWorking);
+	const [keepMicOnAfterSending] = usePreference(KeepMicOnAfterSending);
 	const [stopPhrasesEnabled] = usePreference(UseStopPhrases);
 	const [stopPhrases] = usePreference(StopPhrases);
 	const [interrupting, setInterrupting] = useState(false);
-	const latest = useRef({ chat, whenPiIsWorking, stopPhrasesEnabled, stopPhrases });
+	const latest = useRef({ chat, whenPiIsWorking, keepMicOnAfterSending, stopPhrasesEnabled, stopPhrases });
 	useLayoutEffect(() => {
-		latest.current = { chat, whenPiIsWorking, stopPhrasesEnabled, stopPhrases };
-	}, [chat, whenPiIsWorking, stopPhrasesEnabled, stopPhrases]);
+		latest.current = { chat, whenPiIsWorking, keepMicOnAfterSending, stopPhrasesEnabled, stopPhrases };
+	}, [chat, whenPiIsWorking, keepMicOnAfterSending, stopPhrasesEnabled, stopPhrases]);
 	function busyChat() {
 		const chat = latest.current.chat;
 		const view = chat?.feed?.can.read?.view.value as ConversationView | null | undefined;
@@ -100,7 +102,7 @@ function ChatVoice({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 			})
 			.finally(() => setInterrupting(false));
 	}
-	async function submitPhrase(text: string, signal: AbortSignal) {
+	async function submitPhrase(text: string, signal: AbortSignal, stopListening: () => void) {
 		const { stopPhrasesEnabled, whenPiIsWorking } = latest.current;
 		if (stopPhrasesEnabled && (await stopAgent(text))) return;
 		if (signal.aborted) return;
@@ -113,6 +115,7 @@ function ChatVoice({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 				: undefined;
 		if (interrupted) await interrupted;
 		else composer.submit();
+		if (!latest.current.keepMicOnAfterSending) stopListening();
 	}
 
 	return (

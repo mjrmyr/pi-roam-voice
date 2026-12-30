@@ -11,6 +11,7 @@ import { createRef } from "react";
 import { batchBytes, voiceCapture } from "../audio-client.ts";
 import { WhenPiIsWorking } from "../busy-dictation.ts";
 import { VoiceDictation } from "../contract.web.ts";
+import { KeepMicOnAfterSending } from "../keep-mic-on.ts";
 import { LocalSpeech } from "../own.ts";
 import { PauseBeforeSending } from "../pause.ts";
 import { SpeechFrames } from "../resample.ts";
@@ -106,7 +107,7 @@ it("matches whole stop phrases regardless of punctuation or case", () => {
 
 const session = ids.session("session");
 it("uses the same microphone for notes without sending a chat message", () =>
-	testVoiceMessages({ workspace: session }, "note"));
+	testVoiceMessages({ workspace: session }, "note", false));
 
 it("uses normal Send in a busy chat when stop phrases are on and the dictation is a sentence", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "steer"));
@@ -115,7 +116,11 @@ it("sends a would-be stop phrase normally in a busy chat when stop phrases are o
 it("can stop and send ordinary dictation with stop phrases on", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "interrupt-with-commands"));
 it("stops a busy agent on a default stop phrase without sending or changing the draft", () =>
-	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "default-stop-phrase"));
+	testVoiceMessages(
+		{ workspace: session, session, conversation: ids.conversation("1") },
+		"default-stop-phrase",
+		false,
+	));
 it("stops a busy agent on a custom stop phrase", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "custom-stop-phrase"));
 it("sends no as a normal reply when the agent is idle", () =>
@@ -125,6 +130,12 @@ it("stops recording when leaving the session for a new chat", () =>
 it("sends voice messages in an existing session", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }));
 it("sends voice messages from a new chat's composer", () => testVoiceMessages({ workspace: PI_WORKSPACE }));
+
+it("releases the mic after sending the first dictated message when keep mic on is off", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "send", false));
+
+it("waits for stop and send to finish before releasing the mic", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "interrupt", false));
 
 it("uses the saved silence period when starting dictation", () =>
 	testVoiceMessages({ workspace: PI_WORKSPACE }, "long-pause"));
@@ -190,6 +201,7 @@ async function testVoiceMessages(
 		| "interrupt"
 		| "refused"
 		| "setup" = "send",
+	keepMicOn = true,
 ) {
 	const messages: unknown[] = [];
 	const note: string[] = [];
@@ -260,6 +272,7 @@ async function testVoiceMessages(
 			as: { person: ids.person("owner"), name: "Owner", owner: true },
 			preferences: [
 				[PauseBeforeSending, expectedPauseSeconds],
+				...(keepMicOn ? [] : [[KeepMicOnAfterSending, false] as const]),
 				[UseStopPhrases, stopPhrasesEnabled],
 				...(steer || mode === "custom-stop-phrase" ? [[WhenPiIsWorking, "send-normally"] as const] : []),
 				[StopPhrases, mode === "custom-stop-phrase" ? ["Pi hold on"] : StopPhrases.default],
@@ -598,6 +611,7 @@ async function testVoiceMessages(
 				assert.deepEqual(messages, []);
 				assert.equal(input.textContent, "Before after");
 				assert.equal(button.getAttribute("aria-pressed"), "true");
+				assert.equal(stopped, false);
 			} else {
 				await waitFor(() => assert.deepEqual(messages, [[dictated]]));
 				assert.deepEqual(calls, ["composer send"]);
@@ -613,6 +627,7 @@ async function testVoiceMessages(
 			else feed(quiet, 71);
 			await waitFor(() => assert.deepEqual(calls, ["stop"]));
 			assert.deepEqual(messages, [], "send must wait for Stop to settle");
+			if (mode !== "refused") assert.equal(stopped, false);
 			assert.equal(input.textContent, "");
 			await page.user.type(input, "Typed");
 			stoppedRun();
@@ -625,11 +640,24 @@ async function testVoiceMessages(
 			}
 			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"]]));
 			assert.deepEqual(calls, ["stop", "send"]);
+			if (!keepMicOn) {
+				await page.screen.findByRole("button", { name: /Start listening/ });
+				assert.equal(stopped, true);
+			}
 			assert.equal(input.textContent, "Typed", "dictation must not send or erase later draft edits");
 			await page.user.type(input, "{Enter}");
 			await waitFor(() => assert.deepEqual(messages, [["Before Phrase 1 after"], ["Typed"]]));
 			assert.deepEqual(calls, ["stop", "send"], "text sends use the normal composer");
 			assert.deepEqual(page.errors, []);
+			return;
+		}
+		if (!keepMicOn) {
+			feed(talking, 25);
+			feed(quiet, speechEndFrames + 8);
+			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"]]));
+			await page.screen.findByRole("button", { name: /Start listening/ });
+			assert.equal(stopped, true);
+			assert.equal(processor.onaudioprocess, null);
 			return;
 		}
 		for (let phrase = 1; phrase <= 2; phrase++) {

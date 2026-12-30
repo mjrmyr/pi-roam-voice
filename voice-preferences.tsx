@@ -1,5 +1,5 @@
 import { Button, IconButton, Input, Stack } from "@earendil-works/elanor-react";
-import { type Context, type FacetSelf, Translations } from "@earendil-works/pi-roam/v1";
+import { type Context, type FacetSelf, type Preference, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	DeleteIcon,
 	ErrorLine,
@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useState } from "react";
 import { WhenPiIsWorking } from "./busy-dictation.ts";
+import { KeepMicOnAfterSending } from "./keep-mic-on.ts";
 import { PauseBeforeSending, pauseChoices } from "./pause.ts";
 import { voicePlugin } from "./plugin.ts";
 import { matchesStopPhrase, StopPhrases, UseStopPhrases } from "./stop-phrases.ts";
@@ -28,6 +29,8 @@ const messages = voicePlugin.messages({
 		group: "Voice dictation",
 		pause: "Pause before sending",
 		description: "How long to wait after you stop speaking. Applies the next time you turn on the mic.",
+		keepMicOn: "Keep mic on after sending",
+		keepMicOnHint: "Turn off to stop listening after one dictated chat message.",
 		whenPiIsWorking: "When Pi is working",
 		whenPiIsWorkingHint: "Choose how to send dictated text while Pi is working.",
 		stopAndSend: "Stop and send",
@@ -56,6 +59,13 @@ export function registerVoicePreferences(self: FacetSelf) {
 		component: PausePicker,
 	});
 	preferenceView(self, {
+		preference: KeepMicOnAfterSending,
+		title: messages.message("keepMicOn"),
+		group: messages.message("group"),
+		description: messages.message("keepMicOnHint"),
+		component: (props) => <VoiceSwitch {...props} preference={KeepMicOnAfterSending} />,
+	});
+	preferenceView(self, {
 		preference: WhenPiIsWorking,
 		title: messages.message("whenPiIsWorking"),
 		group: messages.message("group"),
@@ -67,7 +77,7 @@ export function registerVoicePreferences(self: FacetSelf) {
 		title: messages.message("useStopPhrases"),
 		group: messages.message("group"),
 		description: messages.message("useStopPhrasesHint"),
-		component: StopPhrasesSwitch,
+		component: (props) => <VoiceSwitch {...props} preference={UseStopPhrases} />,
 	});
 	preferenceView(self, {
 		preference: StopPhrases,
@@ -106,8 +116,8 @@ function BusyDictationPicker(props: PreferenceControlProps) {
 	);
 }
 
-function StopPhrasesSwitch(props: PreferenceControlProps) {
-	const [enabled, setEnabled] = usePreference(UseStopPhrases);
+function VoiceSwitch({ preference, ...props }: PreferenceControlProps & { preference: Preference<boolean> }) {
+	const [enabled, setEnabled] = usePreference(preference);
 	const save = useAction();
 	return (
 		<>
