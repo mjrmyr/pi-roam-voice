@@ -56,7 +56,11 @@ it("saves the stop phrase switch and custom list from Preferences", async () => 
 		assert.equal(toggle.getAttribute("aria-checked"), "false");
 		await page.user.click(toggle);
 		await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "true"));
-		const phrases = await page.screen.findByRole("textbox", { name: "Stop phrases" });
+		assert.equal(page.screen.queryByRole("textbox"), null);
+		const phrasesRow = await page.screen.findByRole("button", { name: /^Stop phrases/ });
+		assert.match(phrasesRow.textContent ?? "", /3 phrases/);
+		await page.user.click(phrasesRow);
+		const phrases = await page.screen.findByRole("textbox", { name: "One phrase per line" });
 		assert.ok(phrases instanceof HTMLTextAreaElement);
 		assert.equal(phrases.value, "wait\nno\nstop");
 		await page.user.clear(phrases);
@@ -74,6 +78,8 @@ it("saves the stop phrase switch and custom list from Preferences", async () => 
 				],
 			);
 		});
+		await waitFor(() => assert.match(phrasesRow.textContent ?? "", /2 phrases/));
+		assert.equal(page.screen.queryByRole("textbox"), null);
 	} finally {
 		await page.close(context);
 	}
