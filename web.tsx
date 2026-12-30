@@ -214,11 +214,18 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 			);
 			const finish = await listen(signal, capture, level, fail, () => setStarting(false));
 			if (!finish || signal.aborted) return;
-			function stopWhenHidden() {
-				if (document.hidden) fail("Voice stopped because Pi went into the background");
+			function stopForBackground() {
+				fail("Voice stopped because Pi went into the background");
 			}
-			document.addEventListener("visibilitychange", stopWhenHidden, { signal });
-			stopWhenHidden();
+			document.addEventListener(
+				"visibilitychange",
+				() => {
+					if (document.hidden) stopForBackground();
+				},
+				{ signal },
+			);
+			window.addEventListener("blur", stopForBackground, { signal });
+			if (document.hidden || !document.hasFocus()) stopForBackground();
 			if (signal.aborted) return;
 			setStop(() => () => {
 				setFinishing(true);

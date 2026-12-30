@@ -144,6 +144,9 @@ it("shows when a browser grants permission but delivers no audio", () =>
 it("loads the worklet during the permission prompt and stops when backgrounded", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "permission"));
 
+it("releases the microphone when Pi loses window focus without becoming hidden", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "window-blur"));
+
 it("does not write or send filler", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "filler"));
 
@@ -162,6 +165,7 @@ async function testVoiceMessages(
 		| "filler"
 		| "no-audio"
 		| "permission"
+		| "window-blur"
 		| "phone"
 		| "steer"
 		| "default-stop-phrase"
@@ -370,6 +374,7 @@ async function testVoiceMessages(
 			}
 		}
 		Object.defineProperty(globalThis, "AudioContext", { value: AudioInput, configurable: true });
+		Object.defineProperty(document, "hasFocus", { value: () => true, configurable: true });
 		function setHidden(hidden: boolean) {
 			Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
 			document.dispatchEvent(new Event("visibilitychange"));
@@ -455,6 +460,17 @@ async function testVoiceMessages(
 		feed(quiet, 1);
 		await page.screen.findByRole("button", { name: "Stop listening and send" });
 		assert.ok(button.querySelector("i"));
+		if (mode === "window-blur") {
+			assert.equal(document.hidden, false);
+			feed(talking, 25);
+			input.dispatchEvent(new FocusEvent("blur"));
+			assert.equal(stopped, false, "leaving the text box must not stop the microphone");
+			window.dispatchEvent(new Event("blur"));
+			assert.equal(stopped, true, "leaving Pi must release the microphone even if the page stays visible");
+			await page.screen.findByRole("button", { name: /Start listening/ });
+			assert.deepEqual(messages, []);
+			return;
+		}
 		if (mode === "filler") {
 			feed(talking, 25);
 			feed(quiet, 71);
@@ -577,6 +593,7 @@ async function testVoiceMessages(
 	} finally {
 		stoppedRun();
 		Reflect.deleteProperty(document, "hidden");
+		Reflect.deleteProperty(document, "hasFocus");
 		Reflect.deleteProperty(globalThis, "AudioContext");
 		await page.close(context);
 	}

@@ -16,7 +16,7 @@ Uninstall the plugin source **while the plugin is enabled** to remove its cached
 
 ## Dictation
 
-Tap the mic in the composer of a session or a new chat, on desktop or mobile. Speak once the waveform appears. By default, about 1.25 seconds of silence sends the phrase and keeps the mic on. To change it, open **Your settings → Preferences → Voice dictation → Pause before sending**. The change applies the next time you turn on the mic. Tap again to send the last phrase and stop. Leaving the session or putting Pi in the background stops recording and cancels unsent speech.
+Tap the mic in the composer of a session or a new chat, on desktop or mobile. Speak once the waveform appears. By default, about 1.25 seconds of silence sends the phrase and keeps the mic on. To change it, open **Your settings → Preferences → Voice dictation → Pause before sending**. The change applies the next time you turn on the mic. Tap again to send the last phrase and stop. Leaving the session, switching away from the Pi window, or hiding the tab stops recording and cancels unsent speech.
 
 The CPU worker loads on first use and exits after three minutes idle. Internal long-speech chunks stay in one message until the pause or manual stop.
 
