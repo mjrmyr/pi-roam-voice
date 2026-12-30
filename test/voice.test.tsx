@@ -152,6 +152,9 @@ it("loads the worklet during the permission prompt and stops when backgrounded",
 it("keeps recording inside a widget and stops when the whole Pi window loses focus", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "window-blur"));
 
+it("keeps recording when a focused widget frame is replaced", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "widget-update"));
+
 it("does not write or send filler", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "filler"));
 
@@ -172,6 +175,7 @@ async function testVoiceMessages(
 		| "no-audio"
 		| "permission"
 		| "window-blur"
+		| "widget-update"
 		| "phone"
 		| "steer"
 		| "default-stop-phrase"
@@ -499,10 +503,27 @@ async function testVoiceMessages(
 		feed(quiet, 1);
 		await page.screen.findByRole("button", { name: "Stop listening and send" });
 		assert.ok(button.querySelector("i"));
-		if (mode === "window-blur") {
+		if (mode === "window-blur" || mode === "widget-update") {
 			assert.equal(document.hidden, false);
+			const widget = document.createElement("iframe");
+			widget.dataset.htmlWidgetsFrame = "1";
+			document.body.append(widget);
+			widget.focus();
+			assert.ok(document.activeElement === widget);
 			window.dispatchEvent(new Event("blur"));
 			assert.equal(stopped, false, "a widget taking focus must not stop recording");
+			if (mode === "widget-update") {
+				widget.replaceWith(widget.cloneNode());
+				piFocused = false;
+				button.addEventListener(
+					"focus",
+					() => {
+						piFocused = true;
+					},
+					{ once: true },
+				);
+				await waitFor(() => assert.ok(document.activeElement === button));
+			}
 			feed(talking, 25);
 			feed(quiet, speechEndFrames + 8);
 			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"]]));

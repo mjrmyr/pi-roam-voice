@@ -95,8 +95,24 @@ export function DictationControl({ target, onPhrase }: DictationProps) {
 			controller.abort();
 			setError(message);
 		}
+		let focusedWidget: Element | undefined;
+		function rememberFocusedWidget() {
+			if (!document.hasFocus()) return;
+			const active = document.activeElement;
+			focusedWidget = active?.matches("iframe[data-html-widgets-frame]") ? active : undefined;
+		}
 		function stopIfBackgrounded() {
-			if (document.hidden || !document.hasFocus()) fail("Voice stopped because Pi went into the background");
+			if (!document.hidden) {
+				if (!document.hasFocus() && focusedWidget && !focusedWidget.isConnected) {
+					focusedWidget = undefined;
+					button.current?.focus({ preventScroll: true });
+				}
+				if (document.hasFocus()) {
+					rememberFocusedWidget();
+					return;
+				}
+			}
+			fail("Voice stopped because Pi went into the background");
 		}
 		const levels = [0, 0, 0, 0, 0];
 		function level(volume: number) {
@@ -142,6 +158,7 @@ export function DictationControl({ target, onPhrase }: DictationProps) {
 			const finish = await listen(signal, capture, level, fail, () => setStarting(false));
 			if (!finish || signal.aborted) return;
 			document.addEventListener("visibilitychange", stopIfBackgrounded, { signal });
+			window.addEventListener("blur", rememberFocusedWidget, { signal });
 			const focusCheck = window.setInterval(stopIfBackgrounded, 250);
 			signal.addEventListener("abort", () => window.clearInterval(focusCheck), { once: true });
 			stopIfBackgrounded();
