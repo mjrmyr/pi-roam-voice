@@ -149,7 +149,7 @@ it("shows when a browser grants permission but delivers no audio", () =>
 it("loads the worklet during the permission prompt and stops when backgrounded", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "permission"));
 
-it("releases the microphone when Pi loses window focus without becoming hidden", () =>
+it("keeps recording inside a widget and stops when the whole Pi window loses focus", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "window-blur"));
 
 it("does not write or send filler", () =>
@@ -394,7 +394,8 @@ async function testVoiceMessages(
 			}
 		}
 		Object.defineProperty(globalThis, "AudioContext", { value: AudioInput, configurable: true });
-		Object.defineProperty(document, "hasFocus", { value: () => true, configurable: true });
+		let piFocused = true;
+		Object.defineProperty(document, "hasFocus", { value: () => piFocused, configurable: true });
 		function setHidden(hidden: boolean) {
 			Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
 			document.dispatchEvent(new Event("visibilitychange"));
@@ -500,13 +501,16 @@ async function testVoiceMessages(
 		assert.ok(button.querySelector("i"));
 		if (mode === "window-blur") {
 			assert.equal(document.hidden, false);
-			feed(talking, 25);
-			input.dispatchEvent(new FocusEvent("blur"));
-			assert.equal(stopped, false, "leaving the text box must not stop the microphone");
 			window.dispatchEvent(new Event("blur"));
-			assert.equal(stopped, true, "leaving Pi must release the microphone even if the page stays visible");
+			assert.equal(stopped, false, "a widget taking focus must not stop recording");
+			feed(talking, 25);
+			feed(quiet, speechEndFrames + 8);
+			await waitFor(() => assert.deepEqual(messages, [["Phrase 1"]]));
+			feed(talking, 25);
+			piFocused = false;
 			await page.screen.findByRole("button", { name: /Start listening/ });
-			assert.deepEqual(messages, []);
+			assert.equal(stopped, true, "leaving Pi must release the mic even without another blur event");
+			assert.deepEqual(messages, [["Phrase 1"]]);
 			return;
 		}
 		if (mode === "filler") {

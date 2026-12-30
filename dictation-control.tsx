@@ -95,6 +95,9 @@ export function DictationControl({ target, onPhrase }: DictationProps) {
 			controller.abort();
 			setError(message);
 		}
+		function stopIfBackgrounded() {
+			if (document.hidden || !document.hasFocus()) fail("Voice stopped because Pi went into the background");
+		}
 		const levels = [0, 0, 0, 0, 0];
 		function level(volume: number) {
 			levels.shift();
@@ -109,6 +112,7 @@ export function DictationControl({ target, onPhrase }: DictationProps) {
 			if (!text.trim()) return;
 			pending = pending
 				.then(async () => {
+					stopIfBackgrounded();
 					if (signal.aborted) return;
 					checkTargetVisible();
 					await latestPhrase.current(text, signal);
@@ -137,18 +141,10 @@ export function DictationControl({ target, onPhrase }: DictationProps) {
 			);
 			const finish = await listen(signal, capture, level, fail, () => setStarting(false));
 			if (!finish || signal.aborted) return;
-			function stopForBackground() {
-				fail("Voice stopped because Pi went into the background");
-			}
-			document.addEventListener(
-				"visibilitychange",
-				() => {
-					if (document.hidden) stopForBackground();
-				},
-				{ signal },
-			);
-			window.addEventListener("blur", stopForBackground, { signal });
-			if (document.hidden || !document.hasFocus()) stopForBackground();
+			document.addEventListener("visibilitychange", stopIfBackgrounded, { signal });
+			const focusCheck = window.setInterval(stopIfBackgrounded, 250);
+			signal.addEventListener("abort", () => window.clearInterval(focusCheck), { once: true });
+			stopIfBackgrounded();
 			if (signal.aborted) return;
 			setStop(() => () => {
 				setFinishing(true);
