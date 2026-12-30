@@ -9,12 +9,13 @@ import { voiceCapture } from "./audio-client.ts";
 import { listen } from "./microphone.ts";
 import { LocalSpeech } from "./own.ts";
 import { PauseBeforeSending } from "./pause.ts";
-import { registerPausePicker } from "./pause-picker.tsx";
+import { matchesStopPhrase, StopPhrases, UseStopPhrases } from "./stop-phrases.ts";
 import styles from "./voice.module.css";
+import { registerVoicePreferences } from "./voice-preferences.tsx";
 import type { SetupState } from "./voice-setup.ts";
 
 export default defineFacet((_host, self) => {
-	registerPausePicker(self);
+	registerVoicePreferences(self);
 	composerPart(self, { slot: "controls", part: "mjrmyr.pi-roam-voice.microphone", component: VoiceControl });
 });
 function VoiceControl({ where }: ComposerButtonProps) {
@@ -41,6 +42,8 @@ function ChatDictation(target: ChatTarget) {
 function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 	const composer = Composer.useActions();
 	const [pauseSeconds] = usePreference(PauseBeforeSending);
+	const [stopPhrasesEnabled] = usePreference(UseStopPhrases);
+	const [stopPhrases] = usePreference(StopPhrases);
 	const hold = useHeld(LocalSpeech, {}, [] as const);
 	const speech = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap: callSpeech } = useAction(speech);
@@ -75,10 +78,10 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 		if (result.kind === "done") setSetup(result.value);
 		else setSetup({ phase: "failed", message: "Could not start local voice setup" });
 	}
-	const latestChat = useRef(chat);
+	const latest = useRef({ chat, stopPhrasesEnabled, stopPhrases });
 	useLayoutEffect(() => {
-		latestChat.current = chat;
-	}, [chat]);
+		latest.current = { chat, stopPhrasesEnabled, stopPhrases };
+	}, [chat, stopPhrasesEnabled, stopPhrases]);
 	const wave = useRef<HTMLSpanElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const current = useRef<AbortController | undefined>(undefined);
@@ -94,14 +97,34 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 		if (button.current.closest("[data-composer-field]")?.querySelector('[data-composer-chat-mode="on"]'))
 			throw new Error("Switch to Pi to use voice");
 	}
+	function busyChat() {
+		const chat = latest.current.chat;
+		const view = chat?.feed?.can.read?.view.value as ConversationView | null | undefined;
+		const live = view?.docs["pi.live"] as LiveState | undefined;
+		return live?.run ? chat : undefined;
+	}
+	async function stopAgent(text: string): Promise<boolean> {
+		if (!matchesStopPhrase(text, latest.current.stopPhrases)) return false;
+		const chat = busyChat();
+		if (!chat) return false;
+		const stop = chat.feed?.can.stop?.abort;
+		if (!stop) throw new Error("You can’t stop Pi in this chat");
+		setInterrupting(true);
+		try {
+			const result = await chat.overlap((ctx) => stop(ctx));
+			if (result.kind === "failed") throw new Error(result.error);
+			return true;
+		} finally {
+			setInterrupting(false);
+		}
+	}
 	function interruptAndSend(text: string): Promise<void> | undefined {
-		if (!latestChat.current) return;
-		const { feed, overlap } = latestChat.current;
+		const chat = busyChat();
+		if (!chat) return;
+		const { feed, overlap } = chat;
 		const stop = feed?.can.stop?.abort;
 		const send = feed?.can.send?.submit;
-		const view = feed?.can.read?.view.value as ConversationView | null | undefined;
-		const live = view?.docs["pi.live"] as LiveState | undefined;
-		if (!stop || !send || !live?.run) return;
+		if (!stop || !send) return;
 
 		if (!composer.insert([], { at: { start: 0, end: text.length } })) throw new Error("Check your draft");
 		setInterrupting(true);
@@ -155,6 +178,9 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 				.then(async () => {
 					if (signal.aborted) return;
 					checkComposerVisible();
+					const stopPhraseMode = latest.current.stopPhrasesEnabled;
+					if (stopPhraseMode && (await stopAgent(text))) return;
+					if (signal.aborted) return;
 					const draft = composer.getValue();
 					if (
 						draft.length !== draftBeforePhrase.length ||
@@ -166,7 +192,9 @@ function Dictation({ chat }: { chat: ReturnType<typeof useChat> | undefined }) {
 					draftBeforePhrase = [];
 					const message = composer.getValue();
 					const interrupted =
-						message.length === 1 && typeof message[0] === "string" ? interruptAndSend(message[0]) : undefined;
+						!stopPhraseMode && message.length === 1 && typeof message[0] === "string"
+							? interruptAndSend(message[0])
+							: undefined;
 					if (interrupted) await interrupted;
 					else composer.submit();
 				})

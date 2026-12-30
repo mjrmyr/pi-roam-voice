@@ -10,10 +10,11 @@ import { PauseBeforeSending } from "./pause.ts";
 import { voicePlugin } from "./plugin.ts";
 import { Recognizer } from "./recognizer.ts";
 import { voiceCache } from "./runtime-paths.ts";
+import { StopPhrases, UseStopPhrases } from "./stop-phrases.ts";
 import { VoiceSetup } from "./voice-setup.ts";
 
 export default defineFacet((host, self) => {
-	self.contribute(Preferences, [PauseBeforeSending]);
+	self.contribute(Preferences, [PauseBeforeSending, UseStopPhrases, StopPhrases]);
 	self.contribute(Http, {
 		scripts: [captureModulePath],
 		routes: {

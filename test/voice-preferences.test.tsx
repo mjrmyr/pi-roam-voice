@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
+import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
+import { RowList, useMessageText, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { PreferenceViews } from "@earendil-works/pi-roam/v1/web/preferences";
+import { waitFor } from "@testing-library/dom";
+import { PauseBeforeSending } from "../pause.ts";
+import { StopPhrases, UseStopPhrases } from "../stop-phrases.ts";
+import voice from "../web.tsx";
+
+it("resolves the pause preference labels on the settings page", async () => {
+	const page = await pageStandIns(
+		{
+			builtIns: ["things", "preferences", "transcript"],
+			facets: [{ name: "mjrmyr.pi-roam-voice", facet: voice }],
+		},
+		context,
+	);
+	try {
+		page.render(<PauseLabels />);
+		await page.screen.findByText("Voice dictation");
+		await page.screen.findByText("Pause before sending");
+		await page.screen.findByText(/How long to wait after you stop speaking/);
+	} finally {
+		await page.close(context);
+	}
+});
+
+function PauseLabels() {
+	const views = useRegistry(PreferenceViews);
+	const text = useMessageText();
+	const view = views?.find(({ preference }) => preference.name === PauseBeforeSending.name);
+	if (!view) return null;
+	return (
+		<>
+			<h2>{view.group && text(view.group)}</h2>
+			<p>{text(view.title)}</p>
+			<p>{view.description && text(view.description)}</p>
+		</>
+	);
+}
+
+it("saves the stop phrase switch and custom list from Preferences", async () => {
+	const page = await pageStandIns(
+		{
+			builtIns: ["things", "preferences", "transcript"],
+			facets: [{ name: "mjrmyr.pi-roam-voice", facet: voice }],
+		},
+		context,
+	);
+	try {
+		page.render(<StopPhraseRows />);
+		const toggle = await page.screen.findByRole("switch", { name: /Use stop phrases/ });
+		assert.equal(toggle.getAttribute("aria-checked"), "false");
+		await page.user.click(toggle);
+		await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "true"));
+		const phrases = await page.screen.findByRole("textbox", { name: "Stop phrases" });
+		assert.ok(phrases instanceof HTMLTextAreaElement);
+		assert.equal(phrases.value, "wait\nno\nstop");
+		await page.user.clear(phrases);
+		await page.user.type(phrases, "Pi hold on{Enter}Pause there");
+		await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => {
+			const writes = page.log.calls.filter(
+				({ contract, method }) => contract === MyPreferences.name && method === "set",
+			);
+			assert.deepEqual(
+				writes.map(({ args }) => args),
+				[
+					{ version: 1, value: true },
+					{ version: 1, value: ["Pi hold on", "Pause there"] },
+				],
+			);
+		});
+	} finally {
+		await page.close(context);
+	}
+});
+
+function StopPhraseRows() {
+	const views = useRegistry(PreferenceViews);
+	const text = useMessageText();
+	return (
+		<RowList>
+			{views
+				?.filter(
+					({ preference }) => preference.name === StopPhrases.name || preference.name === UseStopPhrases.name,
+				)
+				.map(({ preference, title, description, component: Row }) => (
+					<Row key={preference.name} label={text(title)} description={description && text(description)} />
+				))}
+		</RowList>
+	);
+}

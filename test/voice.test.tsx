@@ -13,6 +13,7 @@ import { PauseBeforeSending } from "../pause.ts";
 import { SpeechFrames } from "../resample.ts";
 import { frameSize, sampleRate } from "../speech.ts";
 import { downloadOf } from "../speech-executables.ts";
+import { matchesStopPhrase, StopPhrases, UseStopPhrases } from "../stop-phrases.ts";
 import { cleanTranscript } from "../transcript.ts";
 import voice from "../web.tsx";
 
@@ -93,7 +94,22 @@ it("filters known noise markers and standalone fillers without dropping dictated
 	assert.equal(cleanTranscript("Yes. I heard a bell. Keep *this* word."), "Yes. I heard a bell. Keep *this* word.");
 });
 
+it("matches whole stop phrases regardless of punctuation or case", () => {
+	for (const phrase of ["Wait!", "NO.", " stop "]) assert.ok(matchesStopPhrase(phrase, StopPhrases.default));
+	assert.ok(matchesStopPhrase("PI, HOLD ON!", ["Pi hold on"]));
+	assert.equal(matchesStopPhrase("Wait for the tests", StopPhrases.default), false);
+	assert.equal(matchesStopPhrase("Stop", ["Pi hold on"]), false);
+});
+
 const session = ids.session("session");
+it("uses normal Send in a busy chat when stop phrases are on and the dictation is a sentence", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "steer"));
+it("stops a busy agent on a default stop phrase without sending or changing the draft", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "default-stop-phrase"));
+it("stops a busy agent on a custom stop phrase", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "custom-stop-phrase"));
+it("sends no as a normal reply when the agent is idle", () =>
+	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "idle-stop-phrase"));
 it("stops recording when leaving the session for a new chat", () =>
 	testVoiceMessages({ workspace: session, session, conversation: ids.conversation("1") }, "leave"));
 it("sends voice messages in an existing session", () =>
@@ -146,6 +162,10 @@ async function testVoiceMessages(
 		| "no-audio"
 		| "permission"
 		| "phone"
+		| "steer"
+		| "default-stop-phrase"
+		| "custom-stop-phrase"
+		| "idle-stop-phrase"
 		| "interrupt"
 		| "refused"
 		| "setup" = "send",
@@ -158,6 +178,17 @@ async function testVoiceMessages(
 	let quietFrames = 0;
 	let voiced = false;
 	const interrupt = mode === "interrupt" || mode === "refused";
+	const command = mode === "default-stop-phrase" || mode === "custom-stop-phrase";
+	const stopPhraseMode = command || mode === "steer" || mode === "idle-stop-phrase";
+	const busy = interrupt || command || mode === "steer";
+	const dictated =
+		mode === "steer"
+			? "Wait for the tests."
+			: mode === "default-stop-phrase" || mode === "idle-stop-phrase"
+				? "No."
+				: mode === "custom-stop-phrase"
+					? "Pi, hold on!"
+					: undefined;
 	const calls: string[] = [];
 	const { promise: stopping, resolve: stoppedRun } = Promise.withResolvers<void>();
 	const expectedPauseSeconds = mode === "long-pause" ? 2.5 : PauseBeforeSending.default;
@@ -168,7 +199,7 @@ async function testVoiceMessages(
 			host.serve(
 				AgentConversation,
 				() => ({
-					view: () => constant({ docs: { "pi.live": interrupt ? { run: {} } : {} } }),
+					view: () => constant({ docs: { "pi.live": busy ? { run: {} } : {} } }),
 					returned: () => constant([]),
 					compact: async () => null,
 					cancelCompaction: async () => null,
@@ -202,7 +233,11 @@ async function testVoiceMessages(
 		{
 			viewport: mode === "phone" ? { width: 390, height: 844, phone: true } : undefined,
 			as: { person: ids.person("owner"), name: "Owner", owner: true },
-			preferences: mode === "long-pause" ? [[PauseBeforeSending, expectedPauseSeconds]] : [],
+			preferences: [
+				[PauseBeforeSending, expectedPauseSeconds],
+				[UseStopPhrases, stopPhraseMode],
+				[StopPhrases, mode === "custom-stop-phrase" ? ["Pi hold on"] : StopPhrases.default],
+			],
 			tree: {
 				workspace: PI_WORKSPACE,
 				kind: ids.kind("pi.pi"),
@@ -243,7 +278,7 @@ async function testVoiceMessages(
 										voiced = false;
 										quietFrames = 0;
 										transcription++;
-										if (mode !== "filler") texts.push(`Phrase ${transcription}`);
+										if (mode !== "filler") texts.push(dictated ?? `Phrase ${transcription}`);
 									};
 									if (command === "begin" || command === "cancel") {
 										quietFrames = 0;
@@ -275,7 +310,11 @@ async function testVoiceMessages(
 				<Composer
 					key={target.workspace}
 					draft={target.workspace}
-					send={async (parts) => {
+					send={async (parts, how) => {
+						if (stopPhraseMode) {
+							assert.deepEqual(how, { whenBusy: "steer", to: "agent" });
+							calls.push("composer send");
+						}
 						messages.push(parts);
 					}}
 					where={target}
@@ -361,7 +400,7 @@ async function testVoiceMessages(
 		});
 		await waitFor(() => assert.ok(!button.hasAttribute("disabled")));
 		const input = page.screen.getByRole("textbox");
-		if (mode === "draft" || mode === "edited" || interrupt) {
+		if (mode === "draft" || mode === "edited" || interrupt || command) {
 			await page.user.type(input, "Before after");
 			const text = input.querySelector("[data-composer-text]")?.firstChild ?? input.firstChild;
 			assert.equal(text?.nodeType, Node.TEXT_NODE);
@@ -452,6 +491,23 @@ async function testVoiceMessages(
 			assert.match(alert.textContent ?? "", /Draft changed/);
 			assert.equal(input.textContent, "Before after later");
 			assert.deepEqual(messages, []);
+			return;
+		}
+		if (stopPhraseMode) {
+			feed(talking, 25);
+			await waitFor(() => assert.ok(audioCalls >= 3));
+			assert.deepEqual(calls, [], "no stop before the phrase is finalized");
+			feed(quiet, speechEndFrames + 8);
+			if (command) {
+				await waitFor(() => assert.deepEqual(calls, ["stop"]));
+				stoppedRun();
+				assert.deepEqual(messages, []);
+				assert.equal(input.textContent, "Before after");
+				assert.equal(button.getAttribute("aria-pressed"), "true");
+			} else {
+				await waitFor(() => assert.deepEqual(messages, [[dictated]]));
+				assert.deepEqual(calls, ["composer send"]);
+			}
 			return;
 		}
 		if (interrupt) {
