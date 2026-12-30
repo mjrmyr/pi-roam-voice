@@ -1,7 +1,9 @@
-import { Button, Field, Stack, TextArea } from "@earendil-works/elanor-react";
+import { Button, IconButton, Input, Stack } from "@earendil-works/elanor-react";
 import { type Context, type FacetSelf, Translations } from "@earendil-works/pi-roam/v1";
 import {
+	DeleteIcon,
 	ErrorLine,
+	RowList,
 	SheetFrame,
 	SwitchRow,
 	useAction,
@@ -18,7 +20,7 @@ import {
 import { useState } from "react";
 import { PauseBeforeSending, pauseChoices } from "./pause.ts";
 import { voicePlugin } from "./plugin.ts";
-import { StopPhrases, UseStopPhrases } from "./stop-phrases.ts";
+import { matchesStopPhrase, StopPhrases, UseStopPhrases } from "./stop-phrases.ts";
 
 const messages = voicePlugin.messages({
 	en: {
@@ -30,7 +32,10 @@ const messages = voicePlugin.messages({
 		stopPhrases: "Stop phrases",
 		stopPhrasesHint: "Say a phrase on its own while Pi is working to stop it.",
 		phraseCount: (count: number) => (count === 1 ? "1 phrase" : `${count} phrases`),
-		editHint: "One phrase per line",
+		newPhrase: "New stop phrase",
+		addPhrase: "Add",
+		removePhrase: (phrase: string) => `Remove ${phrase}`,
+		emptyPhrases: "No stop phrases",
 		cancel: "Cancel",
 		save: "Save",
 	},
@@ -114,36 +119,70 @@ function StopPhrasesEditor({
 	readonly setPhrases: (phrases: string[], context: Context) => Promise<void>;
 	readonly close: () => void;
 }) {
-	const saved = phrases.join("\n");
-	const [text, setText] = useState(saved);
+	const [draft, setDraft] = useState(phrases);
+	const [input, setInput] = useState("");
 	const save = useAction();
 	const { t } = useMessages(messages);
+	const phrase = input.trim();
+	const canAdd = matchesStopPhrase(phrase, [phrase]) && !matchesStopPhrase(phrase, draft);
+	const nextPhrases = canAdd ? [...draft, phrase] : [...draft];
+	const edited = nextPhrases.length !== phrases.length || nextPhrases.some((item, index) => item !== phrases[index]);
 	async function savePhrases() {
-		const next = [
-			...new Set(
-				text
-					.split("\n")
-					.map((line) => line.trim())
-					.filter(Boolean),
-			),
-		];
-		const result = await save.run((ctx) => setPhrases(next, ctx));
+		const result = await save.run((ctx) => setPhrases(nextPhrases, ctx));
 		if (result.kind === "done") close();
 	}
 	return (
 		<SheetFrame title={title} onClose={close}>
 			<Stack align="stretch" gap="small">
-				<Field.Root>
-					<Field.Label>{t("editHint")}</Field.Label>
-					<TextArea rows={5} value={text} readOnly={save.pending} onValueChange={setText} />
-				</Field.Root>
+				{draft.length ? (
+					<RowList>
+						{draft.map((item) => (
+							<ValueRow
+								key={item}
+								label={item}
+								control={
+									<IconButton
+										aria-label={t("removePhrase", item)}
+										disabled={save.pending}
+										onClick={() => setDraft(draft.filter((phrase) => phrase !== item))}
+									>
+										<DeleteIcon />
+									</IconButton>
+								}
+							/>
+						))}
+					</RowList>
+				) : (
+					<p>{t("emptyPhrases")}</p>
+				)}
+				<form
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (!canAdd || save.pending) return;
+						setDraft(nextPhrases);
+						setInput("");
+					}}
+				>
+					<Stack direction="row" align="center" gap="xSmall">
+						<Input
+							aria-label={t("newPhrase")}
+							placeholder={t("newPhrase")}
+							value={input}
+							readOnly={save.pending}
+							onValueChange={setInput}
+						/>
+						<Button type="submit" hierarchy="secondary" disabled={!canAdd || save.pending}>
+							{t("addPhrase")}
+						</Button>
+					</Stack>
+				</form>
 				<ErrorLine text={save.error} />
 				<Stack align="end">
 					<Stack direction="row" gap="xSmall">
 						<Button type="button" hierarchy="secondary" disabled={save.pending} onClick={close}>
 							{t("cancel")}
 						</Button>
-						<Button type="button" disabled={text === saved} pending={save.pending} onClick={savePhrases}>
+						<Button type="button" disabled={!edited} pending={save.pending} onClick={savePhrases}>
 							{t("save")}
 						</Button>
 					</Stack>

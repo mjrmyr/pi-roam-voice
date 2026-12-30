@@ -24,7 +24,7 @@ If the input already has a draft when you turn on the mic, the first finished ph
 
 When an automatic voice message contains only text and Pi is working, the plugin stops the current run, waits for it to stop, then sends the message. If stopping or sending fails, the message goes back into the draft. Stop can also return queued messages to their authors' drafts; it does not undo work Pi already did. Drafts with items like files or mentions use Pi's normal send behavior, as do manually sent messages.
 
-To interrupt only on a command, turn on **Use stop phrases** under **Your settings → Preferences → Voice dictation**. While Pi is working, say **wait**, **no**, or **stop** on its own to stop the current run without sending a message. Other dictation goes through the normal Send action. Edit the list under **Stop phrases**, one per line.
+To interrupt only on a command, turn on **Use stop phrases** under **Your settings → Preferences → Voice dictation**. While Pi is working, say **wait**, **no**, or **stop** on its own to stop the current run without sending a message. Other dictation goes through the normal Send action. Open **Stop phrases** to add or remove phrases.
 
 The Pi owner can record from a connected device. The device sends 16 kHz mono audio to the Pi server. The server transcribes it without saving audio. Only the text goes to the chat.
 

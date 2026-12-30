@@ -60,11 +60,17 @@ it("saves the stop phrase switch and custom list from Preferences", async () => 
 		const phrasesRow = await page.screen.findByRole("button", { name: /^Stop phrases/ });
 		assert.match(phrasesRow.textContent ?? "", /3 phrases/);
 		await page.user.click(phrasesRow);
-		const phrases = await page.screen.findByRole("textbox", { name: "One phrase per line" });
-		assert.ok(phrases instanceof HTMLTextAreaElement);
-		assert.equal(phrases.value, "wait\nno\nstop");
-		await page.user.clear(phrases);
-		await page.user.type(phrases, "Pi hold on{Enter}Pause there");
+		const input = await page.screen.findByRole("textbox", { name: "New stop phrase" });
+		assert.ok(input instanceof HTMLInputElement);
+		for (const phrase of ["wait", "no", "stop"]) {
+			await page.user.click(page.screen.getByRole("button", { name: `Remove ${phrase}` }));
+		}
+		await page.screen.findByText("No stop phrases");
+		await page.user.type(input, "Pi hold on{Enter}");
+		await page.screen.findByRole("button", { name: "Remove Pi hold on" });
+		await page.user.type(input, "Pause there");
+		await page.user.click(page.screen.getByRole("button", { name: "Add" }));
+		await page.screen.findByRole("button", { name: "Remove Pause there" });
 		await page.user.click(page.screen.getByRole("button", { name: "Save" }));
 		await waitFor(() => {
 			const writes = page.log.calls.filter(
